@@ -506,9 +506,24 @@ try {
     const supplier = recon.bySupplier.find((item) => item.key === 'runninghub-global');
     assert.equal(supplier?.costFen, 150);
   });
-  const reconPast = await call('/reconcile', { day: '2000-01-01' });
-  await check('对账：过去日期按今天返回（用户口径不要历史）', () => {
-    assert.equal(reconPast.day, reconDay);
+  // 2026-11-15 口径：可选历史（下界 2026-09-15）→ 今天；未来日期夹到今天。
+  const reconMinDay = '2026-09-15';
+  const historyDay = reconDay > reconMinDay
+    ? new Date(Date.parse(`${reconDay}T00:00:00Z`) - 24 * 3600_000).toISOString().slice(0, 10)
+    : reconMinDay;
+  const reconPast = await call('/reconcile', { day: historyDay });
+  await check('对账：可选择下界内的历史日期', () => {
+    assert.equal(reconPast.day, historyDay);
+    assert.equal(reconPast.range.minDay, reconMinDay);
+    assert.equal(reconPast.range.maxDay, reconDay);
+  });
+  const reconTooOld = await call('/reconcile', { day: '2000-01-01' });
+  await check('对账：早于下界的日期夹到下界', () => {
+    assert.equal(reconTooOld.day, reconMinDay);
+  });
+  const reconFuture = await call('/reconcile', { day: '2099-01-01' });
+  await check('对账：未来日期夹到今天', () => {
+    assert.equal(reconFuture.day, reconDay);
   });
   // 正式记账起点：起点之后的调用才计入（这里设成未来 → 快照/对账都应为 0）
   const accountingFuture = new Date(Date.now() + 60_000).toISOString();

@@ -7,6 +7,8 @@ const REFRESH_MS = 5000;
 const BALANCE_REFRESH_MS = 60000;
 const LOW_BALANCE_YUAN = 50;
 const WALLET_LABELS = { 'runninghub-global': 'RH 全球站', 'runninghub-cn': 'RH 国内站', xkwuai: 'xkwuai' };
+// 对账可选的最早日期（与后端 monitor.js 的 RECONCILE_MIN_DAY 保持一致）。
+const RECONCILE_MIN_DAY = '2026-09-15';
 
 const TZ = 'Asia/Shanghai';
 const SOURCE_LABELS = { ATTEMPT: '上游', USAGE: '应用', JOB: '画布任务', VIBE: 'VibeCoding' };
@@ -934,25 +936,41 @@ function ReconcileView({ api }) {
     finally { setXkwuaiLoading(false); }
   };
 
-  const [todayYear, todayMonth, todayDate] = today.split('-').map(Number);
   const [year, month, date] = day.split('-').map(Number);
-  // 只允许今天及以后（用户口径：以前的历史不要了，从今天开始）。
-  const years = [todayYear, todayYear + 1];
-  const months = year === todayYear
-    ? Array.from({ length: 12 - todayMonth + 1 }, (_, index) => todayMonth + index)
-    : Array.from({ length: 12 }, (_, index) => index + 1);
+  // 可选范围：下界（最早有数据的日期）→ 今天；未来日期没有数据，禁选。
+  const rangeMin = String(data?.range?.minDay || RECONCILE_MIN_DAY);
+  const rangeMax = String(data?.range?.maxDay || today);
+  const [minYear, minMonth, minDate] = rangeMin.split('-').map(Number);
+  const [maxYear, maxMonth, maxDate] = rangeMax.split('-').map(Number);
+  const years = Array.from({ length: Math.max(0, maxYear - minYear) + 1 }, (_, index) => minYear + index);
+  const months = year === minYear && year === maxYear
+    ? Array.from({ length: maxMonth - minMonth + 1 }, (_, index) => minMonth + index)
+    : year === minYear
+      ? Array.from({ length: 12 - minMonth + 1 }, (_, index) => minMonth + index)
+      : year === maxYear
+        ? Array.from({ length: maxMonth }, (_, index) => index + 1)
+        : Array.from({ length: 12 }, (_, index) => index + 1);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const firstDay = year === todayYear && month === todayMonth ? todayDate : 1;
-  const days = Array.from({ length: daysInMonth - firstDay + 1 }, (_, index) => firstDay + index);
+  const firstDay = year === minYear && month === minMonth ? minDate : 1;
+  const lastDay = year === maxYear && month === maxMonth ? maxDate : daysInMonth;
+  const days = Array.from({ length: Math.max(0, lastDay - firstDay) + 1 }, (_, index) => firstDay + index);
   const changeDayPart = (part, raw) => {
     let y = year; let m = month; let d = date;
-    if (part === 'year') y = Number(raw);
+    if (part === 'year') {
+      y = Number(raw);
+      // 换年时把月收进目标年份的可选月份（比如下界是 9 月，切到 2026 年时不能停在上个月）。
+      const minMonthOfYear = y === minYear ? minMonth : 1;
+      const maxMonthOfYear = y === maxYear ? maxMonth : 12;
+      m = Math.min(Math.max(m, minMonthOfYear), maxMonthOfYear);
+    }
     if (part === 'month') m = Number(raw);
     if (part === 'day') d = Number(raw);
     // 换月/换年时先把日收进目标月份，避免 1/31 → 2 月溢出成 3/3。
     if (part === 'year' || part === 'month') d = Math.min(d, new Date(Date.UTC(y, m, 0)).getUTCDate());
-    const minimum = Date.UTC(todayYear, todayMonth - 1, todayDate);
-    const picked = Math.max(Date.UTC(y, m - 1, d), minimum);
+    // 再夹到可选范围 [下界, 今天]。
+    const minimum = Date.UTC(minYear, minMonth - 1, minDate);
+    const maximum = Date.UTC(maxYear, maxMonth - 1, maxDate);
+    const picked = Math.min(Math.max(Date.UTC(y, m - 1, d), minimum), maximum);
     const next = new Date(picked);
     setDay(`${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-${String(next.getUTCDate()).padStart(2, '0')}`);
   };

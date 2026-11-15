@@ -264,14 +264,26 @@ async function readAlertThresholds() {
   return { balanceLow: pick('BALANCE_LOW'), consumptionSpike: pick('CONSUMPTION_SPIKE') };
 }
 
+/** 对账可选的最早日期：compute_attempts 从这一天开始有数据。
+ *  2026-11-15 起口径从「只看今天及以后」改为「可选历史、禁选未来」；更早的日期夹到下界。 */
+const RECONCILE_MIN_DAY = '2026-09-15';
+
 /** 对账日：按北京时间切日（存储是 UTC ISO；中国无夏令时，直接 +08:00）。 */
 function reconcileDayRange(value) {
   const text = String(value || '').trim();
   const today = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
-  // 用户口径：不要历史，从今天开始 —— 过去日期一律按今天返回（UI 也不给选）。
-  const day = /^\d{4}-\d{2}-\d{2}$/.test(text) && text >= today ? text : today;
+  // 允许 [RECONCILE_MIN_DAY, 今天]；未来日期没有数据，夹到今天；更早的夹到下界。
+  let day = /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : today;
+  if (day > today) day = today;
+  if (day < RECONCILE_MIN_DAY) day = RECONCILE_MIN_DAY;
   const startMs = Date.parse(`${day}T00:00:00.000+08:00`);
-  return { day, start: new Date(startMs).toISOString(), end: new Date(startMs + 24 * 3600_000).toISOString() };
+  return {
+    day,
+    start: new Date(startMs).toISOString(),
+    end: new Date(startMs + 24 * 3600_000).toISOString(),
+    minDay: RECONCILE_MIN_DAY,
+    maxDay: today,
+  };
 }
 
 /** 渠道 → 供应商（按 endpoint 认，认不出就用渠道名）。对账表按这个维度汇总。 */
@@ -288,7 +300,7 @@ function supplierResolver(policy) {
 }
 
 async function buildReconcile({ day }) {
-  const { start, end } = reconcileDayRange(day);
+  const { day: normalizedDay, start, end, minDay, maxDay } = reconcileDayRange(day);
   const baselineRow = await arow('SELECT ai_provider_policy FROM platform_settings WHERE id=1');
   let baselinePolicy = {};
   try { baselinePolicy = JSON.parse(baselineRow?.ai_provider_policy || '{}') || {}; } catch { baselinePolicy = {}; }
@@ -393,9 +405,9 @@ async function buildReconcile({ day }) {
 
   return {
     generatedAt: new Date().toISOString(),
-    day,
+    day: normalizedDay,
     timezone: 'Asia/Shanghai',
-    range: { start: effectiveStart, dayStart: start, end },
+    range: { start: effectiveStart, dayStart: start, end, minDay, maxDay },
     thresholds,
     totals,
     bySupplier: [...suppliers.values()].map((item) => ({
