@@ -921,7 +921,7 @@ function ReconcileView({ api }) {
   const load = async (target) => {
     setLoading(true); setError(null);
     try {
-      setData(await api.get('admin/dashboard/monitor/reconcile', { day: target, timeoutMs: 20000 }));
+      setData(await api.get(`admin/dashboard/monitor/reconcile?day=${encodeURIComponent(target)}`, { timeoutMs: 20000 }));
     } catch (requestError) {
       setError(requestError);
     } finally {
@@ -931,7 +931,7 @@ function ReconcileView({ api }) {
   useEffect(() => { load(day); setXkwuai(null); setXkwuaiError(null); }, [day]);
   const loadXkwuai = async () => {
     setXkwuaiLoading(true); setXkwuaiError(null);
-    try { setXkwuai(await api.get('admin/dashboard/monitor/reconcile/xkwuai', { day, timeoutMs: 30000 })); }
+    try { setXkwuai(await api.get(`admin/dashboard/monitor/reconcile/xkwuai?day=${encodeURIComponent(day)}`, { timeoutMs: 30000 })); }
     catch (requestError) { setXkwuaiError(requestError); }
     finally { setXkwuaiLoading(false); }
   };

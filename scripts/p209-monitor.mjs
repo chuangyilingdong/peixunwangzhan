@@ -525,6 +525,11 @@ try {
   await check('对账：未来日期夹到今天', () => {
     assert.equal(reconFuture.day, reconDay);
   });
+  await check('对账：前端把 day 拼进请求（api client 不吞 options）', () => {
+    const source = fs.readFileSync(path.join(root, 'apps/admin/src/pages/Monitor.jsx'), 'utf8');
+    assert.match(source, /reconcile\?day=/);
+    assert.match(source, /reconcile\/xkwuai\?day=/);
+  });
   // 正式记账起点：起点之后的调用才计入（这里设成未来 → 快照/对账都应为 0）
   const accountingFuture = new Date(Date.now() + 60_000).toISOString();
   await aq('UPDATE platform_settings SET ai_provider_policy=?,updated_at=? WHERE id=1', [JSON.stringify({ costBaselineAt: now, accountingStartAt: accountingFuture }), now]);
