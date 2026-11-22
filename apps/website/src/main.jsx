@@ -71,7 +71,9 @@ const BRAND_TAGLINE = '青少年 AI 创作开课平台';
 // 官网主导航：桌面端与移动端抽屉共用这一份。
 // 此前 main.jsx 里有两份内容相同的硬编码导航（Header 的 nav 与 WEBSITE_NAV），改文案要改两处。
 // ⚠️ 2026-10-01：这里的第二项改成**语言 key**（文案在 `src/locales/*.json`），渲染处用 `t(key)`。
-const WEBSITE_NAV = [['/', 'nav.home'], ['/learn', 'nav.learn'], ['/marketplace', 'nav.marketplace'], ['/works', 'nav.works'], ['/handbook', 'nav.handbook'], ['/faq', 'nav.faq'], ['/download', 'nav.download']];
+const WEBSITE_NAV = [['/', 'nav.home'], ['/learn', 'nav.learn'], ['/marketplace', 'nav.marketplace'], ['/works', 'nav.works'], ['/handbook', 'nav.handbook'], ['/faq', 'nav.faq'], ['/download', 'nav.download'], ['https://hb.aicyld.com.cn/', 'nav.canvas']];
+// 导航里可能有跨项目外链（如「自由画布」）：必须走原生 <a>，不能交给 react-router 的 NavLink。
+const isExternalHref = (to) => /^https?:\/\//i.test(to);
 // 未登录时的两个登录入口（用户口径 2026-09-18）。机构/老师与学生是**同一套账号体系、同一个登录接口**，
 // 两个入口只决定落点，不参与鉴权判定——所以不往 auth/login 里传 clientType，
 // 避免「老师从学生入口进来就被拒」这类按入口拦人的行为。
@@ -107,9 +109,9 @@ function Header({ userBadge, signedIn }){
   // 原因是导航用 `position:absolute; left:50%` 在页面里居中，视口一窄它就和右侧按钮组叠在一起 ——
   // 用户在内页截图报的「联系我们被遮挡」就是这一处（浅底那个实心胶囊被玻璃导航压住）。
   // ⚠️ 只删右上角这一个：首页 hero 的两个 CTA、页脚「合作」列、各页结尾的「联系我们」都保留。
-  return <header className={'site-topbar'+(onDark?' on-dark':'')}><div className="bar"><Logo/><nav aria-label={t('nav.home')}>{WEBSITE_NAV.map(([to,key])=><NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'on':''}>{t(key)}</NavLink>)}</nav><div className="head-actions">{/* 语言切换（2026-10-01 用户口径：「图1 应该放在图2 旁边的位置，直接写全称」）——
+  return <header className={'site-topbar'+(onDark?' on-dark':'')}><div className="bar"><Logo/><nav aria-label={t('nav.home')}>{WEBSITE_NAV.map(([to,key])=>isExternalHref(to)?<a key={to} href={to} target="_blank" rel="noopener noreferrer">{t(key)}</a>:<NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'on':''}>{t(key)}</NavLink>)}</nav><div className="head-actions">{/* 语言切换（2026-10-01 用户口径：「图1 应该放在图2 旁边的位置，直接写全称」）——
           它与账号/登录按钮同属右侧按钮组，所以**在 head-actions 里、账号位左边**。 */}
-        <LanguageSwitcher/>{!signedIn && onDark ? <AuthEntries onDark onNavigate={navigate}/> : userBadge}</div><button type="button" className="site-burger" aria-label={menuOpen?t('menu.close'):t('menu.open')} aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)}>{menuOpen?'×':'☰'}</button></div>{menuOpen && <div className="site-menu-overlay"><div className="site-menu-head"><span>{BRAND_NAME}</span><button type="button" onClick={()=>setMenuOpen(false)}>{t('menu.close')} ×</button></div><div className="site-menu-items">{WEBSITE_NAV.map(([to,key])=><NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'active':''} onClick={()=>setMenuOpen(false)}>{t(key)}<span>↗</span></NavLink>)}</div><div className="site-menu-login">{userBadge}<LanguageSwitcher variant="footer"/></div></div>}</header>;
+        <LanguageSwitcher/>{!signedIn && onDark ? <AuthEntries onDark onNavigate={navigate}/> : userBadge}</div><button type="button" className="site-burger" aria-label={menuOpen?t('menu.close'):t('menu.open')} aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)}>{menuOpen?'×':'☰'}</button></div>{menuOpen && <div className="site-menu-overlay"><div className="site-menu-head"><span>{BRAND_NAME}</span><button type="button" onClick={()=>setMenuOpen(false)}>{t('menu.close')} ×</button></div><div className="site-menu-items">{WEBSITE_NAV.map(([to,key])=>isExternalHref(to)?<a key={to} href={to} target="_blank" rel="noopener noreferrer" onClick={()=>setMenuOpen(false)}>{t(key)}<span>↗</span></a>:<NavLink key={to} to={to} end={to==='/'} className={({isActive})=>isActive?'active':''} onClick={()=>setMenuOpen(false)}>{t(key)}<span>↗</span></NavLink>)}</div><div className="site-menu-login">{userBadge}<LanguageSwitcher variant="footer"/></div></div>}</header>;
 }
 // ── 页脚（2026-09-23 按用户给的参考稿 Footer03Luma 重做）─────────────────────────
 // ⚠️ 参考稿是 Tailwind + framer-motion + lucide 三件套，官网**一个都没引**（也不为页脚引进来
