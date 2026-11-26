@@ -1189,7 +1189,7 @@ CREATE TABLE IF NOT EXISTS quiz_levels (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_levels_unit ON quiz_levels(package_id, unit_code);
 CREATE INDEX IF NOT EXISTS idx_quiz_levels_package_sort ON quiz_levels(package_id, sort);
-CREATE INDEX IF NOT EXISTS idx_quiz_levels_category ON quiz_levels(category_id);
+-- category_id 是后加列：索引放到 db.exec(SCHEMA) 之后的 ALTER 后面建。
 
 CREATE TABLE IF NOT EXISTS quiz_questions (
   id TEXT PRIMARY KEY,
