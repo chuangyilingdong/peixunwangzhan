@@ -247,6 +247,30 @@ export async function importQuizCsv({ packageId = null, title = '', description 
       packageRow = await arow('SELECT * FROM quiz_packages WHERE id=?', [newId]);
     }
     const packageIdValue = packageRow.id;
+
+    // 分类：CSV 里的「产品线」就是分类名；已有分类保留后台配置的 sort，新分类追加到末尾。
+    const categoryNames = [];
+    for (const level of report.levels) {
+      const name = String(level.productLine || '未分类').trim() || '未分类';
+      if (!categoryNames.includes(name)) categoryNames.push(name);
+    }
+    const categoryIds = new Map();
+    const maxSortRow = await arow('SELECT MAX(sort) AS max_sort FROM quiz_categories WHERE package_id=?', [packageIdValue]);
+    let nextCategorySort = Number(maxSortRow?.max_sort || 0) + 1;
+    for (const name of categoryNames) {
+      let category = await arow('SELECT * FROM quiz_categories WHERE package_id=? AND name=?', [packageIdValue, name]);
+      if (!category) {
+        const categoryId = id('quiz_category');
+        await aq(
+          'INSERT INTO quiz_categories(id,package_id,name,sort,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+          [categoryId, packageIdValue, name, nextCategorySort, now, now],
+        );
+        nextCategorySort += 1;
+        category = { id: categoryId };
+      }
+      categoryIds.set(name, category.id);
+    }
+
     const beforeQuestionRow = await arow('SELECT COUNT(*) AS total FROM quiz_questions WHERE package_id=?', [packageIdValue]);
     const beforeQuestionCount = Number(beforeQuestionRow?.total || 0);
 
@@ -256,18 +280,20 @@ export async function importQuizCsv({ packageId = null, title = '', description 
 
     let questionCount = 0;
     for (const level of report.levels) {
+      const categoryName = String(level.productLine || '未分类').trim() || '未分类';
+      const categoryId = categoryIds.get(categoryName) || null;
       let levelRow = await arow('SELECT * FROM quiz_levels WHERE package_id=? AND unit_code=?', [packageIdValue, level.unitCode]);
       if (levelRow) {
         await aq(
-          `UPDATE quiz_levels SET product_line=?, title=?, knowledge_point=?, sort=?, status=?, updated_at=? WHERE id=?`,
-          [level.productLine, level.title, level.knowledgePoint, level.sort, 'PUBLISHED', now, levelRow.id],
+          `UPDATE quiz_levels SET product_line=?, category_id=?, title=?, knowledge_point=?, sort=?, status=?, updated_at=? WHERE id=?`,
+          [categoryName, categoryId, level.title, level.knowledgePoint, level.sort, 'PUBLISHED', now, levelRow.id],
         );
       } else {
         const levelId = id('quiz_level');
         await aq(
-          `INSERT INTO quiz_levels(id,package_id,unit_code,product_line,title,knowledge_point,sort,status,question_count,created_at,updated_at)
-           VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-          [levelId, packageIdValue, level.unitCode, level.productLine, level.title, level.knowledgePoint, level.sort, 'PUBLISHED', 0, now, now],
+          `INSERT INTO quiz_levels(id,package_id,unit_code,product_line,category_id,title,knowledge_point,sort,status,question_count,created_at,updated_at)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [levelId, packageIdValue, level.unitCode, categoryName, categoryId, level.title, level.knowledgePoint, level.sort, 'PUBLISHED', 0, now, now],
         );
         levelRow = await arow('SELECT * FROM quiz_levels WHERE id=?', [levelId]);
       }

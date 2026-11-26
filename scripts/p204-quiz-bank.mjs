@@ -117,6 +117,11 @@ try {
       assert.match(sql, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`));
     }
   });
+  check('MySQL 迁移 52 有答题分类', () => {
+    const sql = read('deploy/production/migrate/52-quiz-categories-mysql.sql');
+    assert.match(sql, /CREATE TABLE IF NOT EXISTS quiz_categories/);
+    assert.match(sql, /ALTER TABLE quiz_levels ADD COLUMN category_id/);
+  });
   check('student 路由挂载 quiz', () => {
     const source = read('apps/server/src/routes/student.js');
     assert.match(source, /handleStudentQuiz/);
@@ -204,6 +209,8 @@ try {
     const detail = await api(`/api/admin/quizzes/${packageId}`, { token: admin.token });
     assert.equal(detail.status, 200);
     assert.equal(detail.data.levels.length, 3);
+    assert.equal(detail.data.categories.length, 2);
+    assert.deepEqual(detail.data.categories.map((item) => item.name).sort(), ['创作', '编程']);
     assert.ok(detail.data.levels[0].questions[0].answerDisplay);
     assert.ok(detail.data.levels[0].questions[0].explanation);
   });
@@ -225,6 +232,10 @@ try {
     const detail = await api(`/api/student/quiz/packages/${packageId}`, { token: student.token });
     assert.equal(detail.status, 200);
     assert.equal(detail.data.levels.length, 3);
+    assert.equal(detail.data.categories.length, 2);
+    assert.deepEqual(detail.data.categories.map((item) => item.name).sort(), ['创作', '编程']);
+    assert.equal(detail.data.categories.find((item) => item.name === '创作').levelCount, 2);
+    assert.equal(detail.data.categories.find((item) => item.name === '编程').levelCount, 1);
     assert.ok(!('questions' in detail.data.levels[0]), '学生课包详情不应下发题目');
   });
 
@@ -372,6 +383,40 @@ try {
       body: { type: question.type, stem: '', options: question.options, answer: question.answer },
     });
     assert.equal(bad.status, 400);
+  });
+
+  await step('后台分类 CRUD + 课题归类', async () => {
+    const detail = await api(`/api/admin/quizzes/${packageId}`, { token: admin.token });
+    const p01 = detail.data.levels.find((item) => item.unitCode === 'P01');
+    const created = await api(`/api/admin/quizzes/${packageId}/categories`, {
+      method: 'POST', token: admin.token, body: { name: '综合' },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.raw));
+    const categoryId = created.data.category.id;
+    const assigned = await api(`/api/admin/quizzes/levels/${p01.id}`, {
+      method: 'PUT', token: admin.token, body: { categoryId },
+    });
+    assert.equal(assigned.status, 200, JSON.stringify(assigned.raw));
+    assert.equal(assigned.data.level.category_id, categoryId);
+
+    const studentDetail = await api(`/api/student/quiz/packages/${packageId}`, { token: student.token });
+    assert.deepEqual(studentDetail.data.categories.map((item) => item.name).sort(), ['创作', '综合']);
+    assert.equal(studentDetail.data.levels.find((item) => item.unitCode === 'P01').categoryName, '综合');
+
+    const renamed = await api(`/api/admin/quizzes/categories/${categoryId}`, {
+      method: 'PUT', token: admin.token, body: { name: '进阶', sort: 3 },
+    });
+    assert.equal(renamed.status, 200, JSON.stringify(renamed.raw));
+    const renamedStudent = await api(`/api/student/quiz/packages/${packageId}`, { token: student.token });
+    assert.ok(renamedStudent.data.categories.some((item) => item.name === '进阶'));
+
+    const blockedDelete = await api(`/api/admin/quizzes/categories/${categoryId}`, { method: 'DELETE', token: admin.token });
+    assert.equal(blockedDelete.status, 409, '有课题的分类不能直接删');
+
+    const p01Category = (await api(`/api/admin/quizzes/${packageId}`, { token: admin.token })).data.categories.find((item) => item.name === '编程');
+    await api(`/api/admin/quizzes/levels/${p01.id}`, { method: 'PUT', token: admin.token, body: { categoryId: p01Category.id } });
+    const deleted = await api(`/api/admin/quizzes/categories/${categoryId}`, { method: 'DELETE', token: admin.token });
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.raw));
   });
 
   await step('下架后学生不可见，重新发布后恢复', async () => {

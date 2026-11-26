@@ -844,3 +844,8 @@ body {
 .quiz-edit-check{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:13px;color:#4f4a63}
 .admin-modal footer{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
 @media (max-width:640px){.admin-modal .form-grid{grid-template-columns:1fr}}
+
+/* AI答题 · 分类管理 / 级别分类（2026-11） */
+.quiz-level-category-row{display:flex;align-items:center;gap:8px;margin:8px 0 10px;font-size:13px;color:#6b6485}
+.quiz-level-category-row select{min-width:160px;padding:7px 10px;border:1px solid #e2ddf0;border-radius:9px;background:#fff;font:inherit}
+.admin-console .primary-button svg,.admin-console .secondary-button svg,.admin-console .text-button svg{vertical-align:-2px;margin-right:4px}

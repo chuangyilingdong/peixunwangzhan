@@ -1665,3 +1665,15 @@ button.sw-avatar:focus-visible{outline:3px solid var(--purple);outline-offset:2p
   .quiz-result-stats{grid-template-columns:1fr 1fr}
   .quiz-wrong-banner{flex-direction:column;align-items:flex-start}
 }
+
+/* AI答题 · 分类筛选与图标对齐（2026-11） */
+.quiz-category-filter{position:sticky;top:72px;z-index:7;display:flex;align-items:center;gap:8px;overflow-x:auto;padding:10px 0;margin:0 0 10px;background:rgba(247,244,253,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);scrollbar-width:none}
+.quiz-category-filter::-webkit-scrollbar{display:none}
+.quiz-category-filter button{display:inline-flex;align-items:center;gap:6px;flex:none;padding:8px 14px;border:1px solid var(--line);border-radius:99px;background:#fff;color:#5b566e;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+.quiz-category-filter button.is-active{background:#7058d5;border-color:#7058d5;color:#fff}
+.quiz-category-filter button span{font-size:11px;opacity:.7}
+.quiz-page .primary-button,.quiz-page .secondary-button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.quiz-entry-card__cta{display:inline-flex;align-items:center;gap:6px}
+.quiz-feedback strong{display:flex;align-items:center;gap:8px}
+.quiz-section-heading h2{display:flex;align-items:center;gap:6px}
+@media (max-width:680px){.quiz-category-filter{top:60px}}

@@ -4,7 +4,7 @@
 // 导入用 multipart CSV：不引入 xlsx 解析依赖，Excel 另存为 CSV 即可。
 import { createHash } from 'node:crypto';
 import { aq, arow, arows, atransaction } from '@platform/database';
-import { audit, errors, json, nowIso, parseJson, requireRole } from '../../lib.js';
+import { audit, errors, id, json, nowIso, parseJson, requireRole } from '../../lib.js';
 import { parseMultipartFormData } from '../../services/fileUploadSecurity.js';
 import { answerDisplay, judgeOptions, normalizeCorrectAnswer, normalizeQuizType, normalizeStem } from '../../services/quizGrading.js';
 import { importQuizCsv, parseQuizCsv } from '../../services/quizImport.js';
@@ -63,6 +63,9 @@ async function listPackages() {
 async function packageDetail(packageId) {
   const pkg = await loadPackage(packageId);
   const levels = await arows('SELECT * FROM quiz_levels WHERE package_id=? ORDER BY sort, unit_code', [packageId]);
+  const categories = await arows('SELECT * FROM quiz_categories WHERE package_id=? ORDER BY sort, name', [packageId]);
+  const categoryById = new Map(categories.map((item) => [item.id, item]));
+  const categoryByName = new Map(categories.map((item) => [item.name, item]));
   const questions = await arows('SELECT * FROM quiz_questions WHERE package_id=? ORDER BY level_id, sort, id', [packageId]);
   const byLevel = new Map();
   for (const question of questions) {
@@ -71,17 +74,28 @@ async function packageDetail(packageId) {
   }
   return {
     package: serializePackage(pkg),
-    levels: levels.map((level) => ({
-      id: level.id,
-      unitCode: level.unit_code,
-      productLine: level.product_line || '',
-      title: level.title,
-      knowledgePoint: level.knowledge_point || '',
-      sort: Number(level.sort || 0),
-      questionCount: Number(level.question_count || 0),
-      status: level.status,
-      questions: byLevel.get(level.id) || [],
+    categories: categories.map((category) => ({
+      id: category.id,
+      name: category.name,
+      sort: Number(category.sort || 0),
+      levelCount: levels.filter((level) => level.category_id === category.id).length,
     })),
+    levels: levels.map((level) => {
+      const category = categoryById.get(level.category_id) || categoryByName.get(level.product_line) || null;
+      return {
+        id: level.id,
+        unitCode: level.unit_code,
+        productLine: level.product_line || '',
+        categoryId: category?.id || null,
+        categoryName: category?.name || level.product_line || '未分类',
+        title: level.title,
+        knowledgePoint: level.knowledge_point || '',
+        sort: Number(level.sort || 0),
+        questionCount: Number(level.question_count || 0),
+        status: level.status,
+        questions: byLevel.get(level.id) || [],
+      };
+    }),
   };
 }
 
@@ -267,6 +281,80 @@ export async function handleQuizzes(ctx, part, method) {
     const updated = await arow('SELECT * FROM quiz_questions WHERE id=?', [questionId]);
     await audit(ctx, 'QUIZ_QUESTION_UPDATE', 'QUIZ_QUESTION', questionId, before, serializeQuestion(updated));
     return { question: serializeQuestion(updated), progressReset: answerChanged };
+  }
+
+const categoryCreateMatch = part.match(/^\/quizzes\/([^/]+)\/categories$/);
+  if (categoryCreateMatch && method === 'POST') {
+    const packageId = decode(categoryCreateMatch[1]);
+    await loadPackage(packageId);
+    const name = String(ctx.body?.name || '').trim();
+    if (!name) throw errors.badRequest('分类名不能为空', 'QUIZ_CATEGORY_NAME');
+    if (name.length > 100) throw errors.badRequest('分类名不能超过 100 字', 'QUIZ_CATEGORY_NAME');
+    const duplicate = await arow('SELECT id FROM quiz_categories WHERE package_id=? AND name=?', [packageId, name]);
+    if (duplicate) throw errors.conflict('分类名已存在', 'QUIZ_CATEGORY_DUPLICATE');
+    const maxRow = await arow('SELECT MAX(sort) AS max_sort FROM quiz_categories WHERE package_id=?', [packageId]);
+    const now = nowIso();
+    const categoryId = id('quiz_category');
+    await aq(
+      'INSERT INTO quiz_categories(id,package_id,name,sort,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+      [categoryId, packageId, name, Number(maxRow?.max_sort || 0) + 1, now, now],
+    );
+    await audit(ctx, 'QUIZ_CATEGORY_CREATE', 'QUIZ_CATEGORY', categoryId, null, { packageId, name });
+    return { category: { id: categoryId, packageId, name, sort: Number(maxRow?.max_sort || 0) + 1 } };
+  }
+
+  const categoryMatch = part.match(/^\/quizzes\/categories\/([^/]+)$/);
+  if (categoryMatch && (method === 'PUT' || method === 'DELETE')) {
+    const categoryId = decode(categoryMatch[1]);
+    const category = await arow(
+      `SELECT c.*, p.owner_type FROM quiz_categories c JOIN quiz_packages p ON p.id=c.package_id
+       WHERE c.id=? AND p.owner_type='PLATFORM'`,
+      [categoryId],
+    );
+    if (!category) throw errors.notFound('分类不存在', 'QUIZ_CATEGORY_NOT_FOUND');
+    if (method === 'DELETE') {
+      const used = await arow('SELECT COUNT(*) AS total FROM quiz_levels WHERE category_id=?', [categoryId]);
+      if (Number(used?.total || 0) > 0) throw errors.conflict('这个分类下还有课题，先把课题移到别的分类', 'QUIZ_CATEGORY_NOT_EMPTY');
+      await aq('DELETE FROM quiz_categories WHERE id=?', [categoryId]);
+      await audit(ctx, 'QUIZ_CATEGORY_DELETE', 'QUIZ_CATEGORY', categoryId, category, null);
+      return { deleted: true, id: categoryId };
+    }
+    const name = String(ctx.body?.name ?? category.name).trim();
+    if (!name) throw errors.badRequest('分类名不能为空', 'QUIZ_CATEGORY_NAME');
+    if (name.length > 100) throw errors.badRequest('分类名不能超过 100 字', 'QUIZ_CATEGORY_NAME');
+    const sort = Number.isFinite(Number(ctx.body?.sort)) ? Math.max(0, Math.floor(Number(ctx.body.sort))) : Number(category.sort || 0);
+    const duplicate = await arow('SELECT id FROM quiz_categories WHERE package_id=? AND name=? AND id<>?', [category.package_id, name, categoryId]);
+    if (duplicate) throw errors.conflict('分类名已存在', 'QUIZ_CATEGORY_DUPLICATE');
+    const now = nowIso();
+    await atransaction(async () => {
+      await aq('UPDATE quiz_categories SET name=?, sort=?, updated_at=? WHERE id=?', [name, sort, now, categoryId]);
+      if (name !== category.name) {
+        await aq('UPDATE quiz_levels SET product_line=?, updated_at=? WHERE category_id=?', [name, now, categoryId]);
+      }
+    });
+    await audit(ctx, 'QUIZ_CATEGORY_UPDATE', 'QUIZ_CATEGORY', categoryId, category, { name, sort });
+    return { category: { ...category, name, sort, updated_at: now } };
+  }
+
+  const levelMatch = part.match(/^\/quizzes\/levels\/([^/]+)$/);
+  if (levelMatch && method === 'PUT') {
+    const levelId = decode(levelMatch[1]);
+    const level = await arow(
+      `SELECT l.*, p.owner_type FROM quiz_levels l JOIN quiz_packages p ON p.id=l.package_id
+       WHERE l.id=? AND p.owner_type='PLATFORM'`,
+      [levelId],
+    );
+    if (!level) throw errors.notFound('课题不存在', 'QUIZ_LEVEL_NOT_FOUND');
+    const categoryId = ctx.body?.categoryId ? decode(String(ctx.body.categoryId)) : null;
+    let category = null;
+    if (categoryId) {
+      category = await arow('SELECT * FROM quiz_categories WHERE id=? AND package_id=?', [categoryId, level.package_id]);
+      if (!category) throw errors.badRequest('分类不属于这个题库', 'QUIZ_CATEGORY_NOT_FOUND');
+    }
+    const productLine = category?.name || '未分类';
+    await aq('UPDATE quiz_levels SET category_id=?, product_line=?, updated_at=? WHERE id=?', [category?.id || null, productLine, nowIso(), levelId]);
+    await audit(ctx, 'QUIZ_LEVEL_CATEGORY_UPDATE', 'QUIZ_LEVEL', levelId, { categoryId: level.category_id, productLine: level.product_line }, { categoryId: category?.id || null, productLine });
+    return { level: { ...level, category_id: category?.id || null, product_line: productLine } };
   }
 
 const detailMatch = part.match(/^\/quizzes\/([^/]+)$/);

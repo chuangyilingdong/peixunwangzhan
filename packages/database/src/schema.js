@@ -1157,11 +1157,26 @@ CREATE TABLE IF NOT EXISTS quiz_packages (
 );
 CREATE INDEX IF NOT EXISTS idx_quiz_packages_status ON quiz_packages(status, created_at DESC);
 
+-- 答题分类（2026-11）：后台可增删改；level 通过 category_id 归到分类。
+-- 兼容旧数据：product_line 仍是分类名的副本，导入/改名时两边一起写。
+CREATE TABLE IF NOT EXISTS quiz_categories (
+  id TEXT PRIMARY KEY,
+  package_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_categories_name ON quiz_categories(package_id, name);
+CREATE INDEX IF NOT EXISTS idx_quiz_categories_sort ON quiz_categories(package_id, sort);
+
 CREATE TABLE IF NOT EXISTS quiz_levels (
   id TEXT PRIMARY KEY,
   package_id TEXT NOT NULL,
   unit_code TEXT NOT NULL,
   product_line TEXT NOT NULL DEFAULT '',
+  category_id TEXT,
   title TEXT NOT NULL,
   knowledge_point TEXT NOT NULL DEFAULT '',
   sort INTEGER NOT NULL DEFAULT 1,
@@ -1169,10 +1184,12 @@ CREATE TABLE IF NOT EXISTS quiz_levels (
   question_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE,
+  FOREIGN KEY (category_id) REFERENCES quiz_categories(id) ON DELETE SET NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_levels_unit ON quiz_levels(package_id, unit_code);
 CREATE INDEX IF NOT EXISTS idx_quiz_levels_package_sort ON quiz_levels(package_id, sort);
+CREATE INDEX IF NOT EXISTS idx_quiz_levels_category ON quiz_levels(category_id);
 
 CREATE TABLE IF NOT EXISTS quiz_questions (
   id TEXT PRIMARY KEY,
@@ -1954,6 +1971,21 @@ CREATE INDEX IF NOT EXISTS idx_wallet_samples_source_created ON monitor_wallet_s
 `;
 
 db.exec(SCHEMA);
+
+// ── 52 · 答题分类（2026-11）──────────────────────────────────────────────────
+// 新库在上面 CREATE TABLE 已带 category_id；老库补列，然后从 product_line 回填分类。
+try { db.exec('ALTER TABLE quiz_levels ADD COLUMN category_id TEXT'); }
+catch (error) { if (!String(error?.message || '').includes('duplicate column name')) throw error; }
+db.exec('CREATE INDEX IF NOT EXISTS idx_quiz_levels_category ON quiz_levels(category_id)');
+db.exec(`INSERT OR IGNORE INTO quiz_categories(id, package_id, name, sort, created_at, updated_at)
+  SELECT 'quiz_category_' || lower(hex(randomblob(8))), package_id, product_line, MIN(sort),
+         strftime('%Y-%m-%dT%H:%M:%fZ','now'), strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  FROM quiz_levels
+  WHERE category_id IS NULL AND product_line <> ''
+  GROUP BY package_id, product_line`);
+db.exec(`UPDATE quiz_levels SET category_id=(
+    SELECT id FROM quiz_categories c WHERE c.package_id=quiz_levels.package_id AND c.name=quiz_levels.product_line
+  ) WHERE category_id IS NULL AND product_line <> ''`);
 
 // ── 十六期补列：聊天消息挂内容方案（对齐原版 plan_ids → 「查看制作方案」）──────────
 try { db.exec("ALTER TABLE junshi_workbench_messages ADD COLUMN plan_id TEXT NOT NULL DEFAULT ''"); }

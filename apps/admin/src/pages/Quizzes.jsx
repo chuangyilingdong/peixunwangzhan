@@ -10,6 +10,7 @@ import readXlsxFile from 'read-excel-file';
 import {
   Empty,
   ErrorState,
+  Icon,
   Loading,
   MetricCard,
   Notice,
@@ -156,7 +157,7 @@ export function QuizListPage({ api }) {
       eyebrow="课包与课程"
       title="AI答题"
       description="平台上传一套答题题库，所有学生账号在「我的答题」和灵动学习页可见。"
-      actions={<button className="primary-button" onClick={() => setShowImport((open) => !open)}>{showImport ? '收起导入' : '导入题库'}</button>}
+      actions={<button className="primary-button" onClick={() => setShowImport((open) => !open)}><Icon name="upload" size={14} /> {showImport ? '收起导入' : '导入题库'}</button>}
     />
     {showImport || !items.length ? <QuizImportPanel packageId={items.length === 1 ? items[0].id : null} onImported={() => list.refresh()} /> : null}
     {list.loading ? <Loading label="正在读取题库…" /> : list.error ? <ErrorState error={list.error} onRetry={list.refresh} /> : items.length ? (
@@ -286,6 +287,81 @@ function QuestionEditModal({ api, question, onClose, onSaved }) {
   </div>;
 }
 
+function CategoryRow({ api, category, onChanged }) {
+  const [name, setName] = useState(category.name);
+  const [sort, setSort] = useState(category.sort);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function save() {
+    setBusy(true); setMessage('');
+    try {
+      await api.put(`admin/quizzes/categories/${encodeURIComponent(category.id)}`, { name, sort: Number(sort) || 0 });
+      setMessage('已保存');
+      onChanged?.();
+    } catch (error) {
+      setMessage(error.message || '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (category.levelCount > 0) return;
+    setBusy(true); setMessage('');
+    try {
+      await api.delete(`admin/quizzes/categories/${encodeURIComponent(category.id)}`);
+      onChanged?.();
+    } catch (error) {
+      setMessage(error.message || '删除失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <tr>
+    <td><input value={name} onChange={(event) => setName(event.target.value)} /></td>
+    <td>{category.levelCount}</td>
+    <td><input type="number" min="0" value={sort} style={{ width: 80 }} onChange={(event) => setSort(event.target.value)} /></td>
+    <td><div className="row-actions">
+      <button className="text-button" type="button" disabled={busy} onClick={save}>保存</button>
+      <button className="text-button danger-text" type="button" disabled={busy || category.levelCount > 0} onClick={remove}>删除</button>
+    </div>{message ? <div className="muted">{message}</div> : null}</td>
+  </tr>;
+}
+
+function CategoryManager({ api, packageId, categories, onChanged }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function add() {
+    if (!name.trim()) return;
+    setBusy(true); setMessage('');
+    try {
+      await api.post(`admin/quizzes/${encodeURIComponent(packageId)}/categories`, { name: name.trim() });
+      setName('');
+      onChanged?.();
+    } catch (error) {
+      setMessage(error.message || '添加失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Panel title="分类管理" actions={<span className="muted">学生端按这里的分类快速筛选</span>}>
+    <div className="row-actions">
+      <input value={name} placeholder="新分类名，例如：创作 / 编程" onChange={(event) => setName(event.target.value)} style={{ maxWidth: 280 }} />
+      <button className="primary-button" type="button" disabled={busy || !name.trim()} onClick={add}><Icon name="plus" size={14} /> 添加分类</button>
+    </div>
+    {message ? <Notice tone="danger">{message}</Notice> : null}
+    {categories.length ? <div className="table-wrap"><table>
+      <thead><tr><th>分类名</th><th>课题数</th><th>排序</th><th>操作</th></tr></thead>
+      <tbody>{categories.map((category) => <CategoryRow key={category.id} api={api} category={category} onChanged={onChanged} />)}</tbody>
+    </table></div> : <Empty title="还没有分类" body="导入题库会自动按产品线建分类；也可以在这里手动添加。" />}
+  </Panel>;
+}
+
 export function QuizDetailPage({ api }) {
   const { quizId } = useParams();
   const navigate = useNavigate();
@@ -295,7 +371,21 @@ export function QuizDetailPage({ api }) {
   const [editing, setEditing] = useState(null);
   const pkg = detail.data?.package;
   const levels = detail.data?.levels || [];
+  const categories = detail.data?.categories || [];
   const totalQuestions = useMemo(() => levels.reduce((total, level) => total + level.questions.length, 0), [levels]);
+
+  async function updateLevelCategory(level, categoryId) {
+    setBusy(true); setMessage('');
+    try {
+      await api.put(`admin/quizzes/levels/${encodeURIComponent(level.id)}`, { categoryId: categoryId || null });
+      setMessage('课题分类已更新。');
+      detail.refresh();
+    } catch (error) {
+      setMessage(error.message || '更新课题分类失败');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function setStatus(action) {
     setBusy(true); setMessage('');
@@ -320,7 +410,7 @@ export function QuizDetailPage({ api }) {
       title={pkg.title}
       description={pkg.description || '平台题库：所有学生账号可见。'}
       actions={<>
-        <button className="secondary-button" onClick={() => navigate('/quizzes')}>← 返回题库列表</button>
+        <button className="secondary-button" onClick={() => navigate('/quizzes')}><Icon name="arrowLeft" size={14} /> 返回题库列表</button>
         <span className={`status ${pkg.status === 'PUBLISHED' ? 'success' : 'muted'}`}>{statusText(pkg.status)}</span>
         {pkg.status === 'PUBLISHED'
           ? <button className="secondary-button" disabled={busy} onClick={() => setStatus('archive')}>下架</button>
@@ -335,6 +425,7 @@ export function QuizDetailPage({ api }) {
       <MetricCard label="发布时间" value={pkg.publishedAt ? formatDate(pkg.publishedAt) : '—'} tone="pink" />
     </div>
     <QuizImportPanel packageId={pkg.id} onImported={() => detail.refresh()} />
+    <CategoryManager api={api} packageId={pkg.id} categories={categories} onChanged={() => detail.refresh()} />
     <Panel title="课题与题目">
       {levels.length ? levels.map((level) => <details className="quiz-level-admin" key={level.id}>
         <summary>
@@ -342,6 +433,13 @@ export function QuizDetailPage({ api }) {
           <strong>{level.title}</strong>
           <span className="muted">{level.productLine || '—'} · {level.questions.length} 题 · {statusText(level.status)}</span>
         </summary>
+        <div className="quiz-level-category-row">
+          <span>分类</span>
+          <select value={level.categoryId || ''} disabled={busy} onChange={(event) => updateLevelCategory(level, event.target.value)}>
+            <option value="">未分类</option>
+            {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </div>
         <div className="table-wrap"><table>
           <thead><tr><th>题型</th><th>题干</th><th>答案</th><th>解析</th><th>来源</th><th>操作</th></tr></thead>
           <tbody>{level.questions.map((question) => <tr key={question.id}>
@@ -350,7 +448,7 @@ export function QuizDetailPage({ api }) {
             <td>{question.answerDisplay || '—'}</td>
             <td>{question.explanation || '—'}</td>
             <td>{question.sourcePaper || '—'}{question.knowledgePoint ? <div className="muted">{question.knowledgePoint}</div> : null}</td>
-            <td><button className="text-button" type="button" onClick={() => setEditing(question)}>编辑</button></td>
+            <td><button className="text-button" type="button" onClick={() => setEditing(question)}><Icon name="pencil" size={14} /> 编辑</button></td>
           </tr>)}</tbody>
         </table></div>
       </details>) : <Empty title="还没有题目" body="导入 CSV 后这里会按课题列出全部题目。" />}

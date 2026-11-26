@@ -142,6 +142,12 @@ export async function getQuizPackage(user, packageId) {
     `SELECT * FROM quiz_levels WHERE package_id=? AND status='PUBLISHED' ORDER BY sort, unit_code`,
     [packageId],
   );
+  const categoryRows = await arows(
+    'SELECT * FROM quiz_categories WHERE package_id=? ORDER BY sort, name',
+    [packageId],
+  );
+  const categoryById = new Map(categoryRows.map((item) => [item.id, item]));
+  const categoryByName = new Map(categoryRows.map((item) => [item.name, item]));
   const progressRows = await arows(
     'SELECT * FROM quiz_level_progress WHERE student_id=? AND org_id=? AND package_id=?',
     [studentId, orgId, packageId],
@@ -163,10 +169,14 @@ export async function getQuizPackage(user, packageId) {
     const answered = Number(progress?.answered_count || 0);
     const correct = Number(progress?.correct_count || 0);
     const lastAttempt = lastAttemptByLevel.get(level.id) || null;
+    const category = categoryById.get(level.category_id) || categoryByName.get(level.product_line) || null;
+    const categoryName = category?.name || level.product_line || '未分类';
     return {
       id: level.id,
       unitCode: level.unit_code,
       productLine: level.product_line || '',
+      categoryId: category?.id || null,
+      categoryName,
       title: level.title,
       knowledgePoint: level.knowledge_point || '',
       sort: Number(level.sort || 0),
@@ -184,8 +194,21 @@ export async function getQuizPackage(user, packageId) {
       },
     };
   });
+  // 分类计数：后台删/改分类后，只展示还有已发布课题的分类；未归类的课题单独成组。
+  const categoryCounts = new Map();
+  for (const item of items) {
+    const key = item.categoryId || `name:${item.categoryName}`;
+    if (!categoryCounts.has(key)) {
+      const row = item.categoryId ? categoryById.get(item.categoryId) : null;
+      categoryCounts.set(key, { id: row?.id || null, name: row?.name || item.categoryName, sort: Number(row?.sort || 999), levelCount: 0 });
+    }
+    categoryCounts.get(key).levelCount += 1;
+  }
+  const categories = [...categoryCounts.values()]
+    .filter((item) => item.levelCount > 0)
+    .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
   const summary = await packageProgress(user, packageId);
-  return { package: serializePackage(pkg), levels: items, progress: summary };
+  return { package: serializePackage(pkg), categories, levels: items, progress: summary };
 }
 
 async function loadLevelForStudent(user, levelId) {

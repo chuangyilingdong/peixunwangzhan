@@ -6,11 +6,10 @@
 //   · 错题本 = 最近一次答错的题；重做答对后自动移出。
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Empty, ErrorState, Loading, Notice, PageHeader, useData } from '@platform/shared';
+import { Empty, ErrorState, Icon, Loading, Notice, PageHeader, useData } from '@platform/shared';
 
 const TYPE_LABELS = { SINGLE: '单选', MULTIPLE: '多选', JUDGE: '判断', FILL: '填空' };
 const STATUS_LABELS = { NOT_STARTED: '未开始', IN_PROGRESS: '进行中', COMPLETED: '已完成' };
-const PRODUCT_ORDER = ['创作', '编程'];
 
 function typeLabel(type) {
   return TYPE_LABELS[type] || type || '题目';
@@ -24,17 +23,25 @@ function percentOf(answered, total) {
   return total > 0 ? Math.round((answered / total) * 100) : 0;
 }
 
-function groupLevels(levels) {
+function groupLevels(levels, categories = []) {
+  const order = new Map(categories.map((item, index) => [item.id || `name:${item.name}`, index]));
+  const names = new Map(categories.map((item) => [item.id || `name:${item.name}`, item.name]));
   const groups = new Map();
   for (const level of levels) {
-    const key = level.productLine || '其他';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(level);
+    const key = level.categoryId || `name:${level.categoryName || level.productLine || '未分类'}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        key,
+        name: names.get(key) || level.categoryName || level.productLine || '未分类',
+        levels: [],
+      });
+    }
+    groups.get(key).levels.push(level);
   }
-  return [...groups.entries()].sort((a, b) => {
-    const ai = PRODUCT_ORDER.indexOf(a[0]);
-    const bi = PRODUCT_ORDER.indexOf(b[0]);
-    return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi) || a[0].localeCompare(b[0]);
+  return [...groups.values()].sort((a, b) => {
+    const ai = order.has(a.key) ? order.get(a.key) : 99;
+    const bi = order.has(b.key) ? order.get(b.key) : 99;
+    return ai - bi || a.name.localeCompare(b.name);
   });
 }
 
@@ -53,7 +60,7 @@ export function QuizEntryCard({ api }) {
   // 只有一套题库时直接进课题列表（少一次点击）；多套时先到「我的答题」列表。
   const target = packages.length === 1 ? `/quiz/packages/${encodeURIComponent(packages[0].id)}` : '/quiz';
   return <Link to={target} className='quiz-entry-card' data-testid='quiz-entry-card'>
-    <div className='quiz-entry-card__mark'>✦</div>
+    <div className='quiz-entry-card__mark'><Icon name='spark' size={22} /></div>
     <div className='quiz-entry-card__body'>
       <span className='eyebrow'>答题闯关</span>
       <h2>AI答题</h2>
@@ -63,7 +70,7 @@ export function QuizEntryCard({ api }) {
         <small>已答 {summary.answeredCount}/{summary.questionCount} · 正确率 {summary.accuracy}%</small>
       </> : null}
     </div>
-    <span className='quiz-entry-card__cta'>去答题 →</span>
+    <span className='quiz-entry-card__cta'>去答题 <Icon name='arrowRight' size={14} /></span>
   </Link>;
 }
 
@@ -80,7 +87,7 @@ export function QuizHomePage({ api }) {
       eyebrow='AI答题'
       title='我的答题'
       description='选一个课题开始练习；每题提交后立刻判分，答完可以看解析，退出后进度还在。'
-      actions={<Link className='secondary-button' to='/learn'>← 返回我的课程</Link>}
+      actions={<Link className='secondary-button' to='/learn'><Icon name='arrowLeft' size={14} /> 返回我的课程</Link>}
     />
     {!packages.length ? <Empty title='题库还没发布' body='平台上传题库后，这里会出现答题课包。' /> : <>
       <section className='quiz-summary-band'>
@@ -119,7 +126,10 @@ export function QuizPackagePage({ api }) {
   const detail = useData(() => api.get(`student/quiz/packages/${encodeURIComponent(packageId)}`), [api, packageId]);
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
-  const groups = useMemo(() => groupLevels(detail.data?.levels || []), [detail.data?.levels]);
+  const [activeCategory, setActiveCategory] = useState('ALL');
+  const categories = useMemo(() => detail.data?.categories || [], [detail.data?.categories]);
+  const groups = useMemo(() => groupLevels(detail.data?.levels || [], categories), [detail.data?.levels, categories]);
+  const visibleGroups = activeCategory === 'ALL' ? groups : groups.filter((group) => group.key === activeCategory);
 
   async function startLevel(level) {
     setBusy(level.id); setMessage('');
@@ -153,7 +163,7 @@ export function QuizPackagePage({ api }) {
     eyebrow='我的答题'
     title={pkg?.title || '答题课包'}
     description={pkg?.description || (detail.loading ? '正在读取课题…' : '按课题练习；答完自动保存。')}
-    actions={<Link className='secondary-button' to='/quiz'>← 返回我的答题</Link>}
+    actions={<Link className='secondary-button' to='/learn'><Icon name='arrowLeft' size={14} /> 返回我的课程</Link>}
   />;
   if (detail.loading) return <main className='inner quiz-page'>{header}<Loading label='正在读取课题…' /></main>;
   if (detail.error) return <main className='inner quiz-page'>{header}<ErrorState error={detail.error} onRetry={detail.refresh} /></main>;
@@ -170,12 +180,27 @@ export function QuizPackagePage({ api }) {
     </section>
     {progress.wrong ? <section className='quiz-wrong-banner'>
       <div><strong>错题本里有 {progress.wrong} 道题</strong><p>重做一遍，答对后会自动移出。</p></div>
-      <button className='primary-button' disabled={busy === 'wrong'} onClick={startWrong}>{busy === 'wrong' ? '正在打开…' : '重做错题'}</button>
+      <button className='primary-button' disabled={busy === 'wrong'} onClick={startWrong}><Icon name='rotate' size={14} /> {busy === 'wrong' ? '正在打开…' : '重做错题'}</button>
     </section> : null}
-    {groups.length ? groups.map(([productLine, levels]) => <section className='quiz-level-section' key={productLine}>
-      <div className='quiz-section-heading'><h2>{productLine}</h2><span className='muted'>{levels.length} 个课题</span></div>
+    <div className='quiz-category-filter' role='tablist' aria-label='题目分类'>
+      <button type='button' role='tab' aria-selected={activeCategory === 'ALL'} className={activeCategory === 'ALL' ? 'is-active' : ''} onClick={() => setActiveCategory('ALL')}>
+        <Icon name='filter' size={14} /> 全部 <span>{detail.data.levels.length}</span>
+      </button>
+      {groups.map((group) => <button
+        type='button'
+        role='tab'
+        key={group.key}
+        aria-selected={activeCategory === group.key}
+        className={activeCategory === group.key ? 'is-active' : ''}
+        onClick={() => setActiveCategory(group.key)}
+      >
+        <Icon name='tags' size={14} /> {group.name} <span>{group.levels.length}</span>
+      </button>)}
+    </div>
+    {visibleGroups.length ? visibleGroups.map((group) => <section className='quiz-level-section' key={group.key}>
+      <div className='quiz-section-heading'><h2>{group.name}</h2><span className='muted'>{group.levels.length} 个课题</span></div>
       <div className='quiz-level-grid'>
-        {levels.map((level) => <article className='quiz-level-card' key={level.id}>
+        {group.levels.map((level) => <article className='quiz-level-card' key={level.id}>
           <div className='quiz-level-card__head'>
             <span className='quiz-level-code'>{level.unitCode}</span>
             <h3>{level.title}</h3>
@@ -281,7 +306,7 @@ export function QuizAttemptPage({ api }) {
 
   return <main className='inner quiz-page quiz-player-page'>
     <div className='quiz-player-top'>
-      <Link className='secondary-button' to={`/quiz/packages/${encodeURIComponent(attemptInfo?.packageId || '')}`}>← 退出</Link>
+      <Link className='secondary-button' to={`/quiz/packages/${encodeURIComponent(attemptInfo?.packageId || '')}`}><Icon name='arrowLeft' size={14} /> 退出</Link>
       <div className='quiz-player-title'>
         <span>{attemptInfo?.packageTitle || 'AI答题'}</span>
         <strong>{attemptInfo?.levelTitle || '答题'}</strong>
@@ -325,19 +350,19 @@ export function QuizAttemptPage({ api }) {
 
       {message ? <Notice tone='danger'>{message}</Notice> : null}
       {answered ? <div className={`quiz-feedback ${current.isCorrect ? 'is-correct' : 'is-wrong'}`}>
-        <strong>{current.isCorrect ? '回答正确' : '回答错误'}</strong>
+        <strong><Icon name={current.isCorrect ? 'checkCircle' : 'xCircle'} size={18} /> {current.isCorrect ? '回答正确' : '回答错误'}</strong>
         <p>你的答案：{current.selectedAnswerDisplay || '—'}</p>
         <p>正确答案：{current.correctAnswerDisplay || '—'}</p>
         {current.explanation ? <p className='quiz-explanation'>解析：{current.explanation}</p> : null}
       </div> : <div className='quiz-submit-row'>
-        <button className='primary-button' disabled={!canSubmit} onClick={submit}>{busy ? '正在提交…' : '提交答案'}</button>
+        <button className='primary-button' disabled={!canSubmit} onClick={submit}><Icon name='check' size={14} /> {busy ? '正在提交…' : '提交答案'}</button>
       </div>}
 
       <div className='quiz-player-foot'>
-        <button className='secondary-button' disabled={index <= 0} onClick={() => setIndex(index - 1)}>上一题</button>
+        <button className='secondary-button' disabled={index <= 0} onClick={() => setIndex(index - 1)}><Icon name='chevronLeft' size={14} /> 上一题</button>
         <div>
-          {answered && index < questions.length - 1 ? <button className='primary-button' onClick={goNext}>下一题</button> : null}
-          {completed || (answered && index === questions.length - 1) ? <button className='primary-button' onClick={() => navigate(`/quiz/attempts/${encodeURIComponent(attemptId)}/result`)}>查看结果</button> : null}
+          {answered && index < questions.length - 1 ? <button className='primary-button' onClick={goNext}>下一题 <Icon name='chevronRight' size={14} /></button> : null}
+          {completed || (answered && index === questions.length - 1) ? <button className='primary-button' onClick={() => navigate(`/quiz/attempts/${encodeURIComponent(attemptId)}/result`)}><Icon name='award' size={14} /> 查看结果</button> : null}
         </div>
       </div>
     </article>
@@ -392,7 +417,7 @@ export function QuizResultPage({ api }) {
       eyebrow={attempt.levelTitle || '答题结果'}
       title='答题结果'
       description={`${attempt.packageTitle || ''}${attempt.unitCode ? ` · ${attempt.unitCode}` : ''}`}
-      actions={<Link className='secondary-button' to={`/quiz/packages/${encodeURIComponent(attempt.packageId)}`}>← 返回课题</Link>}
+      actions={<Link className='secondary-button' to={`/quiz/packages/${encodeURIComponent(attempt.packageId)}`}><Icon name='arrowLeft' size={14} /> 返回课题</Link>}
     />
     {message ? <Notice tone='danger'>{message}</Notice> : null}
     <section className='quiz-result-hero'>
@@ -406,11 +431,11 @@ export function QuizResultPage({ api }) {
     </section>
     {attempt.status !== 'COMPLETED' ? <Notice tone='info'>这次练习还没答完，可以回去接着答。<Link to={`/quiz/attempts/${encodeURIComponent(attempt.id)}`}>继续答题</Link></Notice> : null}
     <div className='quiz-result-actions'>
-      {summary?.wrong ? <button className='primary-button' disabled={busy === 'wrong'} onClick={retryWrong}>{busy === 'wrong' ? '正在打开…' : '重做错题'}</button> : null}
-      {attempt.levelId ? <button className='secondary-button' disabled={busy === 'retry'} onClick={retryLevel}>{busy === 'retry' ? '正在开始…' : '再练一次'}</button> : null}
+      {summary?.wrong ? <button className='primary-button' disabled={busy === 'wrong'} onClick={retryWrong}><Icon name='rotate' size={14} /> {busy === 'wrong' ? '正在打开…' : '重做错题'}</button> : null}
+      {attempt.levelId ? <button className='secondary-button' disabled={busy === 'retry'} onClick={retryLevel}><Icon name='play' size={14} /> {busy === 'retry' ? '正在开始…' : '再练一次'}</button> : null}
     </div>
     <section className='quiz-wrong-list'>
-      <div className='quiz-section-heading'><h2>错题回顾</h2><span className='muted'>{wrongQuestions?.length || 0} 道</span></div>
+      <div className='quiz-section-heading'><h2><Icon name='clipboard' size={16} /> 错题回顾</h2><span className='muted'>{wrongQuestions?.length || 0} 道</span></div>
       {wrongQuestions?.length ? wrongQuestions.map((item) => <article className='quiz-wrong-item' key={item.questionId}>
         <div className='quiz-question-head'><span className='quiz-type-badge'>{typeLabel(item.type)}</span></div>
         <h3>{item.stem}</h3>
