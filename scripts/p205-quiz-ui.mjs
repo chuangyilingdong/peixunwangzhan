@@ -199,6 +199,17 @@ try {
     assert.ok(await page.locator('.quiz-level-card').count() >= 2);
   });
 
+  await check('课题页「返回我的答题」一次点击即可返回', async () => {
+    await page.getByRole('link', { name: '返回我的答题' }).click();
+    await page.waitForURL(/\/quiz$/, { timeout: 10000 });
+    assert.match(await page.locator('h1').innerText(), /我的答题/);
+  });
+
+  // 回到课题页继续答题
+  await page.getByRole('link', { name: '进入题库' }).click();
+  await page.waitForURL(/\/quiz\/packages\//, { timeout: 10000 });
+  await page.waitForSelector('.quiz-level-card', { timeout: 10000 });
+
   await page.locator('.quiz-level-card button').first().click();
   await page.waitForURL(/\/quiz\/attempts\//, { timeout: 15000 });
   await check('答题器渲染题目，未答前不显示解析', async () => {
@@ -225,6 +236,14 @@ try {
     await page.getByRole('button', { name: '上一题' }).click();
     await page.waitForSelector('.quiz-feedback', { timeout: 10000 });
     assert.equal(await page.locator('.quiz-feedback').count(), 1);
+  });
+
+  await check('答完题退出后，「返回我的答题」一次点击即可返回', async () => {
+    await page.getByRole('link', { name: /退出/ }).click();
+    await page.waitForURL(/\/quiz\/packages\//, { timeout: 10000 });
+    await page.waitForSelector('.quiz-level-card', { timeout: 10000 });
+    await page.getByRole('link', { name: '返回我的答题' }).click();
+    await page.waitForURL(/\/quiz$/, { timeout: 10000 });
   });
 
   await check('零 console/page error、零 runtime 请求', async () => {

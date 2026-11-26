@@ -146,19 +146,22 @@ export function QuizPackagePage({ api }) {
     }
   }
 
-  if (detail.loading) return <main className='inner quiz-page'><Loading label='正在读取课题…' /></main>;
-  if (detail.error) return <main className='inner quiz-page'><ErrorState error={detail.error} onRetry={detail.refresh} /></main>;
-  if (!detail.data) return <main className='inner quiz-page'><Empty title='题库不存在' body='可能已下架。' /></main>;
-  const pkg = detail.data.package;
+  // 返回链接必须在 loading/error 时也在：用户从答题页退出后第一眼就能点回「我的答题」，
+  // 不用等课题接口回来（用户报过“要点两次才能返回”）。
+  const pkg = detail.data?.package || null;
+  const header = <PageHeader
+    eyebrow='我的答题'
+    title={pkg?.title || '答题课包'}
+    description={pkg?.description || (detail.loading ? '正在读取课题…' : '按课题练习；答完自动保存。')}
+    actions={<Link className='secondary-button' to='/quiz'>← 返回我的答题</Link>}
+  />;
+  if (detail.loading) return <main className='inner quiz-page'>{header}<Loading label='正在读取课题…' /></main>;
+  if (detail.error) return <main className='inner quiz-page'>{header}<ErrorState error={detail.error} onRetry={detail.refresh} /></main>;
+  if (!detail.data) return <main className='inner quiz-page'>{header}<Empty title='题库不存在' body='可能已下架。' /></main>;
   const progress = detail.data.progress || {};
 
   return <main className='inner quiz-page'>
-    <PageHeader
-      eyebrow='我的答题'
-      title={pkg.title}
-      description={pkg.description || '按课题练习；答完自动保存。'}
-      actions={<Link className='secondary-button' to='/quiz'>← 返回我的答题</Link>}
-    />
+    {header}
     {message ? <Notice tone='danger'>{message}</Notice> : null}
     <section className='quiz-summary-band'>
       <div><span>总进度</span><strong>{progress.answered || 0}<small> / {progress.total || 0}</small></strong></div>
