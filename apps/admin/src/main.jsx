@@ -26,6 +26,7 @@ import { WebsiteContent } from './pages/WebsiteContent.jsx';
 import { Security } from './pages/Security.jsx';
 import { ClientUpdate } from './pages/ClientUpdate.jsx';
 import { ClientFeedback } from './pages/ClientFeedback.jsx';
+import { QuizDetailPage, QuizListPage } from './pages/Quizzes.jsx';
 import '@platform/shared/styles.css';
 import './admin.css';
 import { AdminShell } from './components/AdminShell.jsx';
@@ -53,6 +54,9 @@ export function App() {
     {/* 课包拆成两条路由：列表与详情各有自己的地址（可深链、可刷新、可后退） */}
     <Route path="/courses" element={page('ADMIN_COURSES', <CourseSeriesListPage api={api} />)} />
     <Route path="/courses/:seriesId" element={page('ADMIN_COURSES', <CourseSeriesDetailPage api={api} />)} />
+    {/* AI答题题库：平台上传，所有学生账号可见（不挂在机构/课包授权下） */}
+    <Route path="/quizzes" element={page('ADMIN_COURSES', <QuizListPage api={api} />)} />
+    <Route path="/quizzes/:quizId" element={page('ADMIN_COURSES', <QuizDetailPage api={api} />)} />
     <Route path="/users" element={page('ADMIN_ORGANIZATIONS', <PlatformUsers api={api} />)} />
     <Route path="/works" element={page('ADMIN_WORKS', <PlatformWorks api={api} />)} />
     {/* 2026-09-13：原「算力网关」与「计费与模型」合并成一页 —— 两个页面让人来回跳，理解成本太高。

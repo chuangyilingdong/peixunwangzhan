@@ -4,6 +4,7 @@ import { handleSelf } from './admin/self.js';
 import { handleAudit } from './admin/audit.js';
 import { handleOrganizations } from './admin/organizations.js';
 import { handleCourses } from './admin/courses.js';
+import { handleQuizzes } from './admin/quizzes.js';
 import { handleUsers } from './admin/users.js';
 import { handleAdmins } from './admin/admins.js';
 import { handleOverview } from './admin/overview.js';
@@ -25,6 +26,7 @@ export async function handleAdmin(ctx) {
   { const result = await handleAudit(ctx, part, method); if (result !== null) return result; }
   { const result = await handleOrganizations(ctx, part, method); if (result !== null) return result; }
   { const result = await handleCourses(ctx, part, method); if (result !== null) return result; }
+  { const result = await handleQuizzes(ctx, part, method); if (result !== null) return result; }
   { const result = await handleUsers(ctx, part, method); if (result !== null) return result; }
   { const result = await handleAdmins(ctx, part, method); if (result !== null) return result; }
   { const result = await handleOverview(ctx, part, method); if (result !== null) return result; }

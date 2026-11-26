@@ -192,7 +192,7 @@ export function CanvasClassroom({ api, onEnterProject }) {
 // （`course_lessons.delivery_mode`，老师开课堂时也按这一节选），学生一进来就选方式，
 // 等于让他去猜老师开的是哪种课堂。所以入口改成：先看课包 → 再选这一节课 →
 // 服务端给出的 `deliveryMode` 决定进哪个创作环境，学生不需要知道也不需要选。
-export function StudentCourseCenter({ api, onEnterCanvas, homeHref }) {
+export function StudentCourseCenter({ api, onEnterCanvas, homeHref, quizEntry = null }) {
   const navigate = useNavigate();
   const classroom = useData(() => api.get('student/dashboard'), [api]);
   const [busy, setBusy] = useState(null);
@@ -310,6 +310,7 @@ export function StudentCourseCenter({ api, onEnterCanvas, homeHref }) {
       <button className="secondary-button" onClick={classroom.refresh}>刷新课程</button>
     </>} />
     {message && <Notice tone="danger">{message}</Notice>}
+    {quizEntry}
     {/* ⚠️ 这里原来有一条 tone="info" 的「进操作环境要两步…」横幅，按用户口径 2026-09-18 晚**删掉了**
         （原话：「图1 灵动学习页面这里的提示要删除」）。别再加回来 —— 两步的说明在课包卡片自己那句状态里
         （「已分给你 · 等老师把你加进课堂」）已经有了。

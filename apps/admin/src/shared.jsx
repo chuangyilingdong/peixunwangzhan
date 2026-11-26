@@ -20,6 +20,7 @@ export const navigation = [
   { to: '/monitor', icon: '◉', label: '实时监控', permission: 'ADMIN_ANALYTICS' },
   { heading: '课包与课程' },
   { to: '/courses', icon: '▦', label: '课包与课程编排', permission: 'ADMIN_COURSES' },
+  { to: '/quizzes', icon: '✎', label: 'AI答题', permission: 'ADMIN_COURSES' },
   // 2026-09-18 一个页面一个名字（用户口径）：菜单 / 分组头 / 页面标题 / 路径统一成「AI 能力与价格」。
   // 「AI 网关」这个词随算力网关（new-api）UI 一起下线 —— 生产未启用，留着只会让人以为要配。
   { heading: 'AI 能力与价格' },

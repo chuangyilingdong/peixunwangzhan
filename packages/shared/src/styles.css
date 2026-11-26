@@ -1607,3 +1607,19 @@ input[type=checkbox] { width:auto; padding:0; margin:0; flex:0 0 auto; }.lesson-
 .course-package-status.is-pending{background:#f59e0b}
 .course-package-status.is-active .dot{animation:course-status-pulse 1.4s ease-in-out infinite}
 @keyframes course-status-pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.75)}}
+
+/* AI答题入口（2026-11，学生端 /learn）。
+   独立类名，不复用 .course-package-card —— 后者被 p115 的课程卡几何/文案断言钉住，
+   而且入口要出现在“没有任何课程包”的学生页上。 */
+.quiz-entry-card{display:flex;align-items:center;gap:18px;margin:18px 0 22px;padding:20px 22px;border:1px solid #e6def7;border-radius:20px;background:linear-gradient(135deg,#f7f3ff 0%,#fffaf0 100%);box-shadow:0 12px 30px #4030710d;transition:transform .18s ease,box-shadow .18s ease}
+.quiz-entry-card:hover{transform:translateY(-2px);box-shadow:0 16px 38px #4030711a}
+.quiz-entry-card__mark{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;background:#7058d5;color:#fff;font-size:22px;flex:none}
+.quiz-entry-card__body{flex:1;min-width:0}
+.quiz-entry-card__body .eyebrow{color:#7c6bb0}
+.quiz-entry-card__body h2{margin:2px 0 4px;font-size:20px;color:#2f2a45}
+.quiz-entry-card__body p{margin:0;color:#6b6485;font-size:13px}
+.quiz-entry-card__body small{display:block;margin-top:6px;color:#8b85a0;font-size:12px}
+.quiz-entry-card__bar{height:7px;margin-top:10px;border-radius:99px;background:#e9e3f7;overflow:hidden;max-width:420px}
+.quiz-entry-card__bar span{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7058d5,#b18cf2)}
+.quiz-entry-card__cta{flex:none;padding:9px 16px;border-radius:99px;background:#7058d5;color:#fff;font-size:13px;font-weight:700}
+@media (max-width:680px){.quiz-entry-card{gap:12px;padding:16px}.quiz-entry-card__mark{width:42px;height:42px;border-radius:13px;font-size:18px}.quiz-entry-card__cta{padding:8px 12px}.quiz-entry-card__body h2{font-size:17px}}

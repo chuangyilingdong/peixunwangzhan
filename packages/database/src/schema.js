@@ -1131,6 +1131,164 @@ CREATE TABLE IF NOT EXISTS client_feedback_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_client_feedback_messages_feedback ON client_feedback_messages(feedback_id, created_at ASC);
 
+-- 学生「AI答题」题库（2026-11）。
+-- ⚠️ 这是**独立业务域**：不要把它并进 course_series / course_lessons。
+--    现有课包受「机构授权 + 课堂名单 + 老师开课」门禁，答题是随时可做的自练习；
+--    两者语义相反，混用会把 canStart / 完课统计 / 课堂名单一起拖下水。
+--
+-- 平台上传一套题库，所有 STUDENT 账号可见（无机构分配、无学生授权）。
+-- 答案只在服务端：学生取题接口不下发 answer/explanation，提交后才返回。
+CREATE TABLE IF NOT EXISTS quiz_packages (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  cover_image_url TEXT,
+  owner_type TEXT NOT NULL DEFAULT 'PLATFORM' CHECK (owner_type IN ('PLATFORM','ORG')),
+  org_id TEXT,
+  status TEXT NOT NULL DEFAULT 'PUBLISHED' CHECK (status IN ('DRAFT','PUBLISHED','ARCHIVED')),
+  level_count INTEGER NOT NULL DEFAULT 0,
+  question_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  published_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_quiz_packages_status ON quiz_packages(status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS quiz_levels (
+  id TEXT PRIMARY KEY,
+  package_id TEXT NOT NULL,
+  unit_code TEXT NOT NULL,
+  product_line TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  knowledge_point TEXT NOT NULL DEFAULT '',
+  sort INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'PUBLISHED' CHECK (status IN ('PUBLISHED','ARCHIVED')),
+  question_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_levels_unit ON quiz_levels(package_id, unit_code);
+CREATE INDEX IF NOT EXISTS idx_quiz_levels_package_sort ON quiz_levels(package_id, sort);
+
+CREATE TABLE IF NOT EXISTS quiz_questions (
+  id TEXT PRIMARY KEY,
+  package_id TEXT NOT NULL,
+  level_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('SINGLE','MULTIPLE','JUDGE','FILL')),
+  stem TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '[]',
+  answer TEXT NOT NULL,
+  explanation TEXT NOT NULL DEFAULT '',
+  knowledge_point TEXT NOT NULL DEFAULT '',
+  source_paper TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'PUBLISHED' CHECK (status IN ('PUBLISHED','ARCHIVED')),
+  -- 导入幂等键：sha1(unit_code|type|归一化题干)。改动题干会生成新题，旧题归档不硬删。
+  content_hash TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE,
+  FOREIGN KEY (level_id) REFERENCES quiz_levels(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_questions_hash ON quiz_questions(level_id, content_hash);
+CREATE INDEX IF NOT EXISTS idx_quiz_questions_level_sort ON quiz_questions(level_id, sort);
+CREATE INDEX IF NOT EXISTS idx_quiz_questions_package_status ON quiz_questions(package_id, status);
+
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+  id TEXT PRIMARY KEY,
+  package_id TEXT NOT NULL,
+  level_id TEXT,
+  student_id TEXT NOT NULL,
+  org_id TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'SEQUENTIAL' CHECK (mode IN ('SEQUENTIAL','WRONG')),
+  status TEXT NOT NULL DEFAULT 'IN_PROGRESS' CHECK (status IN ('IN_PROGRESS','COMPLETED','ABANDONED')),
+  -- 本次练习的题目顺序（JSON 数组）。错题重做的集合在开始时固定，避免中途错题本变化。
+  question_ids TEXT NOT NULL DEFAULT '[]',
+  total_count INTEGER NOT NULL DEFAULT 0,
+  answered_count INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  last_activity_at TEXT NOT NULL,
+  completed_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE,
+  FOREIGN KEY (level_id) REFERENCES quiz_levels(id) ON DELETE SET NULL,
+  FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student_level ON quiz_attempts(student_id, level_id, status, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_quiz_attempts_student_package ON quiz_attempts(student_id, package_id, status, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS quiz_attempt_answers (
+  id TEXT PRIMARY KEY,
+  attempt_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  answer TEXT NOT NULL DEFAULT '{}',
+  is_correct INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  -- 作答时的题目快照（题干/选项/答案/解析）：后台改题不篡改历史。
+  question_snapshot TEXT NOT NULL DEFAULT '{}',
+  answered_at TEXT NOT NULL,
+  FOREIGN KEY (attempt_id) REFERENCES quiz_attempts(id) ON DELETE CASCADE,
+  FOREIGN KEY (question_id) REFERENCES quiz_questions(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_attempt_answers_unique ON quiz_attempt_answers(attempt_id, question_id);
+
+CREATE TABLE IF NOT EXISTS quiz_question_progress (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  org_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  level_id TEXT NOT NULL,
+  question_id TEXT NOT NULL,
+  last_answer TEXT NOT NULL DEFAULT '{}',
+  -- 0/1：最近一次是否答对。错题本 = last_correct=0；重做答对后自动移出。
+  last_correct INTEGER NOT NULL DEFAULT 0,
+  answered_count INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  wrong_count INTEGER NOT NULL DEFAULT 0,
+  last_answered_at TEXT NOT NULL,
+  mastered_at TEXT,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE,
+  FOREIGN KEY (level_id) REFERENCES quiz_levels(id) ON DELETE CASCADE,
+  FOREIGN KEY (question_id) REFERENCES quiz_questions(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_question_progress_unique ON quiz_question_progress(student_id, question_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_question_progress_wrong ON quiz_question_progress(student_id, package_id, last_correct);
+CREATE INDEX IF NOT EXISTS idx_quiz_question_progress_level ON quiz_question_progress(student_id, level_id);
+
+CREATE TABLE IF NOT EXISTS quiz_level_progress (
+  id TEXT PRIMARY KEY,
+  student_id TEXT NOT NULL,
+  org_id TEXT NOT NULL,
+  package_id TEXT NOT NULL,
+  level_id TEXT NOT NULL,
+  answered_count INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  total_count INTEGER NOT NULL DEFAULT 0,
+  last_attempt_id TEXT,
+  last_question_id TEXT,
+  status TEXT NOT NULL DEFAULT 'NOT_STARTED' CHECK (status IN ('NOT_STARTED','IN_PROGRESS','COMPLETED')),
+  completed_at TEXT,
+  last_answered_at TEXT,
+  updated_at TEXT NOT NULL,
+  FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (org_id) REFERENCES organizations(id) ON DELETE CASCADE,
+  FOREIGN KEY (package_id) REFERENCES quiz_packages(id) ON DELETE CASCADE,
+  FOREIGN KEY (level_id) REFERENCES quiz_levels(id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_quiz_level_progress_unique ON quiz_level_progress(student_id, level_id);
+CREATE INDEX IF NOT EXISTS idx_quiz_level_progress_package ON quiz_level_progress(student_id, package_id, updated_at DESC);
+
 -- 统一文件元数据与访问授权（P4-C04）
 CREATE TABLE IF NOT EXISTS file_assets (
   id TEXT PRIMARY KEY,

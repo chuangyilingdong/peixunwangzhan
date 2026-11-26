@@ -60,6 +60,8 @@ export function platformPermissionForPathname(pathname) {
     ['/api/admin/course-series', 'ADMIN_COURSES'],
     ['/api/admin/course-lessons', 'ADMIN_COURSES'],
     ['/api/admin/course-marketplace', 'ADMIN_COURSES'],
+    // AI答题题库（2026-11）：与课包/课程编排同一业务域，平台端上传、所有学生可见。
+    ['/api/admin/quizzes', 'ADMIN_COURSES'],
     ['/api/admin/works', 'ADMIN_WORKS'],
     ['/api/admin/vibecoding-works', 'ADMIN_WORKS'],
     ['/api/admin/work-reports', 'ADMIN_WORKS'],

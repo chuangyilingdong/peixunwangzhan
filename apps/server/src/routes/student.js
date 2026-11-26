@@ -15,6 +15,7 @@ import { computePoolSummary } from '../services/computePool.js';
 import { normalizeSubmission, parseSnapshotArtifacts, snapshotImageFileIds, vibecodingWorkItem } from './vibecoding.js';
 // 作品分享码（学生端与机构/老师端共用同一份实现）
 import { assertSharePiece, ensureWorkShareLink, shareLinkUrl } from '../services/workShare.js';
+import { handleStudentQuiz } from './studentQuiz.js';
 
 const EMPTY_CANVAS = Object.freeze({ nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } });
 
@@ -385,6 +386,10 @@ export async function handleStudent(ctx) {
   if (!pathname.startsWith('/api/student')) return null;
   const auth = requireRole(ctx, ['STUDENT']);
   const part = pathname.slice('/api/student'.length);
+
+  // 答题是独立业务域（不依赖课堂/课时），先交给 quiz 路由；不匹配会返回 null。
+  const quizResult = await handleStudentQuiz(ctx, part, method);
+  if (quizResult !== null) return quizResult;
 
   if (part === '/dashboard' && method === 'GET') return await buildStudentDashboard(auth.rawUser);
   if (part === '/learning/overview' && method === 'GET') {

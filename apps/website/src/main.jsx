@@ -12,6 +12,8 @@ import { CreatorHomePage } from './pages/CreatorHome.jsx';
 // 作品分享页（/s/<分享码>）—— 学生主页侧发的码，与作品广场两条链路（2026-09-30）
 import { WorkPlayPage, WorkSharePage } from './pages/WorkShare.jsx';
 import { CanvasPrepPage } from './pages/CanvasPrep.jsx';
+// 学生「AI答题」（2026-11）：平台题库，所有学生可见；入口在灵动学习卡片 + 账号下拉「我的答题」
+import { QuizAttemptPage, QuizEntryCard, QuizHomePage, QuizPackagePage, QuizResultPage } from './pages/Quiz.jsx';
 import { LanguageSwitcher } from './components/LanguageSwitcher.jsx';
 // 语言包（2026-10-01）：界面词 + 首页那份 CMS 文案的三种语言版本。加一种语言就是加一份 JSON。
 import zhCNMessages from './locales/zh-CN.json';
@@ -2084,7 +2086,7 @@ function End({title,text}){const t=useT();return <section className="end"><h2>{t
 //   ⚠️ 我上一轮理解反了（以为留 /my-courses、删这个），所以把两边的入口来回改了一次 ——
 //   判断这种"两页同名"的问题时，**以用户截图里的 URL 为准**，别按"哪个更像我改过的"猜。
 function LearnPageInner({ api }) {
-  return <main className='learn-page-shell'><StudentCourseCenter api={api} homeHref='/' onEnterCanvas={(id) => { window.location.assign('/learn/canvas/' + id); }} /></main>;
+  return <main className='learn-page-shell'><StudentCourseCenter api={api} homeHref='/' quizEntry={<QuizEntryCard api={api} />} onEnterCanvas={(id) => { window.location.assign('/learn/canvas/' + id); }} /></main>;
 }
 function LearnCanvasPage({ api }) {
   return <CanvasClassroom api={api} onEnterProject={(id) => { window.location.assign('/learn/canvas/' + id); }} />;
@@ -2129,12 +2131,14 @@ export function App(){
       '/privacy': withBrand('meta.privacy'),
       '/minors': withBrand('meta.minors'),
       '/learn': withBrand('meta.learn'),
+      '/quiz': withBrand('meta.quiz'),
       '/my-courses': withBrand('meta.myCourses'),
       '/my-home': withBrand('meta.myHome'),
       '/learn/canvas': withBrand('meta.canvas'),
     };
     // 动态路由（课程/作品详情/学生主页）按前缀回落：否则它们会退到首页标题，浏览器标签上看着不像同一个站。
     const title = titles[loc.pathname]
+      || (loc.pathname.startsWith('/quiz/') ? withBrand('meta.quiz') : '')
       || (loc.pathname.startsWith('/marketplace/') ? withBrand('meta.courseDetail') : '')
       || (loc.pathname.startsWith('/works/') ? withBrand('meta.workDetail') : '')
       || (loc.pathname.startsWith('/u/') ? withBrand('meta.studentHome') : '')
@@ -2180,7 +2184,7 @@ export function App(){
   //    它读的是**机构端**那份会话（会话按应用分桶，见 auth.js），拿学生会话判会把人踢去学生登录页。
   //    页面自己会用机构端会话去取数据；真没登录时它显示「去机构后台登录」，不在这里拦。
   const isTeacherPrepPath = loc.pathname.startsWith('/learn/prep');
-  if ((loc.pathname.startsWith('/learn') || loc.pathname === '/account') && !session && !isTeacherPrepPath) {
+  if ((loc.pathname.startsWith('/learn') || loc.pathname === '/account' || loc.pathname.startsWith('/quiz')) && !session && !isTeacherPrepPath) {
     return <Navigate to='/login?as=student' replace />;
   }
   const displayName = session?.user?.displayName || session?.user?.login || t('account.user');
@@ -2189,6 +2193,8 @@ export function App(){
   // 用户口径 2026-09-20：「学习统计」整个删掉（下拉项、页面、路由、标题一并去掉）
   const studentMenuItems = [
     { to: '/learn', label: t('account.menuCourses') },
+    // 2026-11：平台题库 → 我的答题（所有学生可见；与课程授权/课堂无关）
+    { to: '/quiz', label: t('account.menuQuiz') },
     // ⚠️ 2026-09-27 用户口径：「现在不需要『我的作品』了，就是叫『我的主页』」——
     //    名字与**路径**一起改了（`/my-works` → `/my-home`），老地址留着重定向（见路由那两行）。
     { to: '/my-home', label: t('account.menuHome') },
@@ -2279,6 +2285,11 @@ export function App(){
         <Route path='/privacy' element={<LegalPage type='privacy'/>}/>
         <Route path='/minors' element={<LegalPage type='minors'/>}/>
         <Route path='/learn' element={<LearnPageInner api={api}/>}/>
+        {/* 学生「AI答题」：平台题库，不依赖机构授权/课堂；未登录由上面的守卫带去学生登录 */}
+        <Route path='/quiz' element={<QuizHomePage api={api}/>}/>
+        <Route path='/quiz/packages/:packageId' element={<QuizPackagePage api={api}/>}/>
+        <Route path='/quiz/attempts/:attemptId/result' element={<QuizResultPage api={api}/>}/>
+        <Route path='/quiz/attempts/:attemptId' element={<QuizAttemptPage api={api}/>}/>
         {/* 学生「账号安全」：登录后从右上角用户名下拉进入（与「我的课程 / 我的作品」同一处）。
             改密会撤销该账号所有会话，成功那一刻本地会话也一并清掉、回学生登录页 */}
         <Route path='/account' element={session ? <StudentAccountPage api={api} user={session.user} onSignedOut={() => { removeUserSession(); setSession(null); navigate('/login?as=student'); }} /> : <Navigate to='/login?as=student' replace />}/>

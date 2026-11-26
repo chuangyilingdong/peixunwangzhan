@@ -815,3 +815,17 @@ body {
 .admin-work-preview .work-detail__canvas{max-height:60vh}
 /* 网兜：万一 shared 那份 CSS 没加载（历史产物/裁剪），至少别退回 480px 的小框 */
 .admin-work-preview{width:min(1280px,96vw);height:min(920px,90dvh)}
+
+/* AI答题题库（2026-11） */
+.quiz-import-panel .form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:10px 0}
+.quiz-import-panel .form-grid label{display:grid;gap:6px;font-size:13px;color:#6b6485}
+.quiz-import-panel .form-grid input{padding:9px 10px;border:1px solid #e2ddf0;border-radius:10px;background:#fff}
+.quiz-import-preview{display:grid;gap:12px;margin-top:12px}
+.quiz-import-summary{display:flex;flex-wrap:wrap;gap:16px;font-size:13px;color:#6b6485}
+.quiz-import-summary strong{color:#2f2a45;font-size:15px}
+.quiz-level-admin{border:1px solid #e8e3f2;border-radius:12px;padding:10px 12px;margin-bottom:10px;background:#fff}
+.quiz-level-admin summary{display:flex;flex-wrap:wrap;align-items:center;gap:10px;cursor:pointer;list-style:none}
+.quiz-level-admin summary::-webkit-details-marker{display:none}
+.quiz-level-admin__code{display:inline-flex;align-items:center;justify-content:center;min-width:44px;padding:2px 8px;border-radius:999px;background:#f1eefb;color:#7058d5;font-size:12px;font-weight:700}
+.quiz-level-admin[open] summary{margin-bottom:10px}
+@media (max-width:720px){.quiz-import-panel .form-grid{grid-template-columns:1fr}}
