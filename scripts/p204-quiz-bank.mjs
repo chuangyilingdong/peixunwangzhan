@@ -130,6 +130,11 @@ try {
     assert.match(read('apps/admin/src/main.jsx'), /path="\/quizzes"/);
     assert.match(read('apps/admin/src/shared.jsx'), /label: 'AI答题'/);
   });
+  check('后台有逐题编辑端点', () => {
+    const source = read('apps/server/src/routes/admin/quizzes.js');
+    assert.match(source, /questionMatch/);
+    assert.match(source, /QUIZ_QUESTION_UPDATE/);
+  });
   check('website 有 /quiz 路由、账号菜单、守卫', () => {
     const source = read('apps/website/src/main.jsx');
     assert.match(source, /path='\/quiz'/);
@@ -313,6 +318,60 @@ try {
     assert.equal(fixed.data.isCorrect, true);
     const after = await api(`/api/student/quiz/wrong-book?packageId=${packageId}`, { token: student.token });
     assert.equal(after.data.count, 0);
+  });
+
+  await step('后台逐题编辑：改解析不动进度，改答案重置该题进度', async () => {
+    const detail = await api(`/api/admin/quizzes/${packageId}`, { token: admin.token });
+    const p01 = detail.data.levels.find((item) => item.unitCode === 'P01');
+    const p01Question = p01.questions[0];
+    const explanationEdit = await api(`/api/admin/quizzes/questions/${p01Question.id}`, {
+      method: 'PUT', token: admin.token,
+      body: {
+        type: p01Question.type,
+        stem: p01Question.stem,
+        options: p01Question.options,
+        answer: p01Question.answer,
+        explanation: '编辑后的解析',
+        knowledgePoint: p01Question.knowledgePoint,
+        sourcePaper: p01Question.sourcePaper,
+      },
+    });
+    assert.equal(explanationEdit.status, 200, JSON.stringify(explanationEdit.raw));
+    assert.equal(explanationEdit.data.progressReset, false);
+    assert.match(explanationEdit.data.question.explanation, /编辑后的解析/);
+
+    const c01 = detail.data.levels.find((item) => item.unitCode === 'C01');
+    const multi = c01.questions.find((item) => item.type === 'MULTIPLE');
+    const answerEdit = await api(`/api/admin/quizzes/questions/${multi.id}`, {
+      method: 'PUT', token: admin.token,
+      body: {
+        type: multi.type,
+        stem: multi.stem,
+        options: multi.options,
+        answer: { values: ['A', 'B'] },
+        explanation: multi.explanation,
+        knowledgePoint: multi.knowledgePoint,
+        sourcePaper: multi.sourcePaper,
+      },
+    });
+    assert.equal(answerEdit.status, 200, JSON.stringify(answerEdit.raw));
+    assert.equal(answerEdit.data.progressReset, true);
+
+    const after = await api(`/api/student/quiz/packages/${packageId}`, { token: student.token });
+    const c01After = after.data.levels.find((item) => item.unitCode === 'C01');
+    assert.equal(c01After.progress.answered, 3, '改答案后该题进度应从已答里移除');
+    const wrongBook = await api(`/api/student/quiz/wrong-book?packageId=${packageId}`, { token: student.token });
+    assert.equal(wrongBook.data.count, 0);
+  });
+
+  await step('后台逐题编辑校验非法输入', async () => {
+    const detail = await api(`/api/admin/quizzes/${packageId}`, { token: admin.token });
+    const question = detail.data.levels[0].questions[0];
+    const bad = await api(`/api/admin/quizzes/questions/${question.id}`, {
+      method: 'PUT', token: admin.token,
+      body: { type: question.type, stem: '', options: question.options, answer: question.answer },
+    });
+    assert.equal(bad.status, 400);
   });
 
   await step('下架后学生不可见，重新发布后恢复', async () => {

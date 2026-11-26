@@ -829,3 +829,18 @@ body {
 .quiz-level-admin__code{display:inline-flex;align-items:center;justify-content:center;min-width:44px;padding:2px 8px;border-radius:999px;background:#f1eefb;color:#7058d5;font-size:12px;font-weight:700}
 .quiz-level-admin[open] summary{margin-bottom:10px}
 @media (max-width:720px){.quiz-import-panel .form-grid{grid-template-columns:1fr}}
+
+/* AI答题 · 逐题编辑弹窗（2026-11） */
+.admin-modal-backdrop{position:fixed;inset:0;z-index:1200;display:grid;place-items:center;padding:20px;background:rgba(28,24,48,.45)}
+.admin-modal{width:min(760px,96vw);max-height:90vh;overflow:auto;background:#fff;border-radius:18px;padding:20px 22px;box-shadow:0 24px 80px #1e18353d}
+.admin-modal header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}
+.admin-modal header h2{margin:0;font-size:18px}
+.admin-modal label{display:grid;gap:6px;margin-top:12px;font-size:13px;color:#6b6485}
+.admin-modal input,.admin-modal textarea,.admin-modal select{padding:9px 10px;border:1px solid #e2ddf0;border-radius:10px;font:inherit;background:#fff}
+.admin-modal textarea{min-height:76px;resize:vertical}
+.admin-modal .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.quiz-edit-options,.quiz-edit-answer{display:grid;gap:8px;margin-top:12px;font-size:13px;color:#6b6485}
+.quiz-edit-option{display:grid;grid-template-columns:40px 1fr;gap:8px;align-items:center}
+.quiz-edit-check{display:flex;align-items:center;gap:8px;margin-top:4px;font-size:13px;color:#4f4a63}
+.admin-modal footer{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+@media (max-width:640px){.admin-modal .form-grid{grid-template-columns:1fr}}

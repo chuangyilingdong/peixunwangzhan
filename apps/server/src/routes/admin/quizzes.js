@@ -2,10 +2,11 @@
 //
 // 权限：ADMIN_COURSES（与课包/课程编排同一个业务域，见 lib.js 的路径权限表）。
 // 导入用 multipart CSV：不引入 xlsx 解析依赖，Excel 另存为 CSV 即可。
-import { aq, arow, arows } from '@platform/database';
-import { audit, errors, nowIso, parseJson, requireRole } from '../../lib.js';
+import { createHash } from 'node:crypto';
+import { aq, arow, arows, atransaction } from '@platform/database';
+import { audit, errors, json, nowIso, parseJson, requireRole } from '../../lib.js';
 import { parseMultipartFormData } from '../../services/fileUploadSecurity.js';
-import { answerDisplay, normalizeCorrectAnswer, normalizeQuizType } from '../../services/quizGrading.js';
+import { answerDisplay, judgeOptions, normalizeCorrectAnswer, normalizeQuizType, normalizeStem } from '../../services/quizGrading.js';
 import { importQuizCsv, parseQuizCsv } from '../../services/quizImport.js';
 
 const MAX_CSV_BYTES = 8 * 1024 * 1024;
@@ -113,6 +114,76 @@ function previewOf(report) {
   };
 }
 
+function normalizeQuestionInput(body) {
+  const type = normalizeQuizType(body.type);
+  if (!type) throw errors.badRequest('题型不合法', 'QUIZ_QUESTION_TYPE');
+  const stem = String(body.stem || '').trim();
+  if (!stem) throw errors.badRequest('题干不能为空', 'QUIZ_QUESTION_STEM');
+  if (stem.length > 4000) throw errors.badRequest('题干超过 4000 字', 'QUIZ_QUESTION_STEM');
+  const explanation = String(body.explanation || '').trim();
+  const knowledgePoint = String(body.knowledgePoint || '').trim().slice(0, 255);
+  const sourcePaper = String(body.sourcePaper || '').trim().slice(0, 255);
+
+  let options;
+  if (type === 'SINGLE' || type === 'MULTIPLE') {
+    const source = Array.isArray(body.options) ? body.options : [];
+    options = source.map((item, index) => ({
+      key: String(item?.key || String.fromCharCode(65 + index)).trim().toUpperCase(),
+      text: String(item?.text || '').trim(),
+    })).filter((item) => item.text);
+    if (options.length < 2) throw errors.badRequest('选择题至少要有 2 个非空选项', 'QUIZ_QUESTION_OPTIONS');
+    if (options.length > 4) throw errors.badRequest('选择题最多 4 个选项', 'QUIZ_QUESTION_OPTIONS');
+    if (!options.every((item) => ['A', 'B', 'C', 'D'].includes(item.key))) {
+      throw errors.badRequest('选项字母只能是 A-D', 'QUIZ_QUESTION_OPTIONS');
+    }
+    if (new Set(options.map((item) => item.key)).size !== options.length) {
+      throw errors.badRequest('选项字母重复', 'QUIZ_QUESTION_OPTIONS');
+    }
+  } else if (type === 'JUDGE') {
+    options = judgeOptions();
+  } else {
+    options = [];
+  }
+
+  const answer = normalizeCorrectAnswer(type, body.answer);
+  if (!answer) throw errors.badRequest('答案不合法', 'QUIZ_QUESTION_ANSWER');
+  if (type === 'SINGLE') {
+    if (!options.some((item) => item.key === answer.value)) throw errors.badRequest('答案不在选项里', 'QUIZ_QUESTION_ANSWER');
+  } else if (type === 'MULTIPLE') {
+    if (answer.values.length < 2) throw errors.badRequest('多选题至少要有 2 个正确选项', 'QUIZ_QUESTION_ANSWER');
+    if (!answer.values.every((key) => options.some((item) => item.key === key))) {
+      throw errors.badRequest('答案不在选项里', 'QUIZ_QUESTION_ANSWER');
+    }
+  } else if (type === 'JUDGE') {
+    if (!['√', '×'].includes(answer.value)) throw errors.badRequest('判断题答案只能是 √ 或 ×', 'QUIZ_QUESTION_ANSWER');
+  } else if (type === 'FILL') {
+    if (!answer.accepted.length) throw errors.badRequest('填空题至少要有 1 个可接受答案', 'QUIZ_QUESTION_ANSWER');
+  }
+  return { type, stem, options, answer, explanation, knowledgePoint, sourcePaper };
+}
+
+async function recomputeLevelProgressForLevel(levelId, now) {
+  await aq(
+    `UPDATE quiz_level_progress SET
+       total_count=(SELECT COUNT(*) FROM quiz_questions q WHERE q.level_id=? AND q.status='PUBLISHED'),
+       answered_count=(SELECT COUNT(*) FROM quiz_question_progress p JOIN quiz_questions q ON q.id=p.question_id
+         WHERE p.student_id=quiz_level_progress.student_id AND p.level_id=? AND q.status='PUBLISHED' AND p.last_answered_at IS NOT NULL),
+       correct_count=(SELECT COUNT(*) FROM quiz_question_progress p JOIN quiz_questions q ON q.id=p.question_id
+         WHERE p.student_id=quiz_level_progress.student_id AND p.level_id=? AND q.status='PUBLISHED' AND p.last_correct=1),
+       updated_at=?
+     WHERE level_id=?`,
+    [levelId, levelId, levelId, now, levelId],
+  );
+  await aq(
+    `UPDATE quiz_level_progress SET
+       status=CASE WHEN total_count>0 AND answered_count>=total_count THEN 'COMPLETED' WHEN answered_count>0 THEN 'IN_PROGRESS' ELSE 'NOT_STARTED' END,
+       completed_at=CASE WHEN total_count>0 AND answered_count>=total_count THEN COALESCE(completed_at, ?) ELSE NULL END,
+       updated_at=?
+     WHERE level_id=?`,
+    [now, now, levelId],
+  );
+}
+
 export async function handleQuizzes(ctx, part, method) {
   if (!part.startsWith('/quizzes')) return null;
   requireRole(ctx, ['SUPER_ADMIN']);
@@ -152,7 +223,53 @@ export async function handleQuizzes(ctx, part, method) {
     return { dryRun: false, ...result };
   }
 
-  const detailMatch = part.match(/^\/quizzes\/([^/]+)$/);
+    const questionMatch = part.match(/^\/quizzes\/questions\/([^/]+)$/);
+  if (questionMatch && method === 'PUT') {
+    const questionId = decode(questionMatch[1]);
+    const question = await arow(
+      `SELECT q.*, l.unit_code, l.package_id AS level_package_id, p.owner_type
+       FROM quiz_questions q
+       JOIN quiz_levels l ON l.id=q.level_id
+       JOIN quiz_packages p ON p.id=q.package_id
+       WHERE q.id=? AND p.owner_type='PLATFORM'`,
+      [questionId],
+    );
+    if (!question) throw errors.notFound('题目不存在', 'QUIZ_QUESTION_NOT_FOUND');
+    const before = serializeQuestion(question);
+    const normalized = normalizeQuestionInput(ctx.body || {});
+    const contentHash = createHash('sha1')
+      .update(`${question.unit_code}|${normalized.type}|${normalizeStem(normalized.stem)}`)
+      .digest('hex');
+    const duplicate = await arow(
+      'SELECT id FROM quiz_questions WHERE level_id=? AND content_hash=? AND id<>?',
+      [question.level_id, contentHash, questionId],
+    );
+    if (duplicate) throw errors.conflict('同一课题里已有相同题干的题目', 'QUIZ_QUESTION_DUPLICATE');
+
+    const oldAnswer = normalizeCorrectAnswer(question.type, parseJson(question.answer, {}));
+    const oldKeys = (parseJson(question.options, []) || []).map((item) => item.key).sort().join(',');
+    const newKeys = (normalized.options || []).map((item) => item.key).sort().join(',');
+    const answerChanged = question.type !== normalized.type
+      || json(oldAnswer) !== json(normalized.answer)
+      || oldKeys !== newKeys;
+    const now = nowIso();
+    await atransaction(async () => {
+      await aq(
+        `UPDATE quiz_questions SET type=?, stem=?, options=?, answer=?, explanation=?, knowledge_point=?, source_paper=?, content_hash=?, updated_at=? WHERE id=?`,
+        [normalized.type, normalized.stem, json(normalized.options), json(normalized.answer), normalized.explanation, normalized.knowledgePoint, normalized.sourcePaper, contentHash, now, questionId],
+      );
+      if (answerChanged) {
+        // 判分口径变了：清掉该题进度，并重算这个课题下所有学生的级别进度。
+        await aq('DELETE FROM quiz_question_progress WHERE question_id=?', [questionId]);
+        await recomputeLevelProgressForLevel(question.level_id, now);
+      }
+    });
+    const updated = await arow('SELECT * FROM quiz_questions WHERE id=?', [questionId]);
+    await audit(ctx, 'QUIZ_QUESTION_UPDATE', 'QUIZ_QUESTION', questionId, before, serializeQuestion(updated));
+    return { question: serializeQuestion(updated), progressReset: answerChanged };
+  }
+
+const detailMatch = part.match(/^\/quizzes\/([^/]+)$/);
   if (detailMatch && method === 'GET') return await packageDetail(decode(detailMatch[1]));
 
   const statusMatch = part.match(/^\/quizzes\/([^/]+)\/(archive|publish)$/);
