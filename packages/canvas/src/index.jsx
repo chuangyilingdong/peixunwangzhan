@@ -627,7 +627,7 @@ function FrameRefRows({ nodeId, incomingRefs = [], referenceUrl, omni, reference
           index={index + 1}
           onRemove={asset.nodeId ? () => removeIncomingRef(nodeId, asset.nodeId) : null}
         />)}{named.length > 9 ? <span className="learning-node__ref-empty">还有 {named.length - 9} 个没显示（最多 9 张图片 / 3 段视频 / 3 条音频）</span> : null}</div>
-        : <span className="learning-node__ref-empty">未连接（图片/视频/音频连过来即可）</span>}
+        : <span className="learning-node__ref-empty">{lockedMode === 'TEXT_OR_OMNI' ? '未连接（不连就是文生视频；连了图片/视频/音频就当参考）' : '未连接（图片/视频/音频连过来即可）'}</span>}
       {/* 对口型 + 连了音频：上游**不会**替你把音频转成台词，台词得写在提示词里（H3 文档原文的写法）。 */}
       {audioHint ? <span className="learning-node__ref-note">{audioHint}{lockedAudioRole === 'VOICE_REFERENCE' ? '' : '；要让角色念台词，台词要写在提示词里：口型跟随 <Audio 1>，说：<d>[中文] 你好呀。</d>'}</span> : null}
     </div>;
@@ -961,7 +961,8 @@ function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
   //  ③ 锁成文生视频时**根本不该有线**（`useFrames`/`useOmni` 都 false，连线也不让拉 —— 见 isValidConnection）。
   const videoInputPlan = (() => {
     const modes = Array.isArray(data.inputModes) && data.inputModes.length ? data.inputModes : (data.requiresFirstFrame === true ? ['FIRST_FRAME'] : ['TEXT']);
-    const supportsText = modes.includes('TEXT');
+    // 全能参考的参考是可选的（没连图也能文生，2026-11-04 用户口径）——不能要求先连首帧。
+    const supportsText = modes.includes('TEXT') || modes.includes('OMNI_REFERENCE');
     const supportsFirstFrame = modes.includes('FIRST_FRAME') || modes.includes('FIRST_LAST_FRAME') || modes.includes('OMNI_REFERENCE');
     // ⚠️ 尾帧的模态值是 `FIRST_LAST_FRAME`，不是 `LAST_FRAME` —— 原来写错了，尾帧永远不亮
     //    （服务端 `acceptsLastFrame` 看的就是 FIRST_LAST_FRAME，两边口径又不一致）。
@@ -972,19 +973,29 @@ function NodeEditPanel({ node, onRequestMaterials, boxModalities = [] }) {
     const frameCapacity = supportsLastFrame ? 2 : 1;
     // 课包锁定的生成方式（'' = 没锁）：锁了就按它决定"连过来的东西算什么"
     const lockedMode = String(data.inputMode || '').toUpperCase();
+    // 课包层的组合锁「文生视频 / 全能参考（自动）」（server AUTO_TEXT_OMNI_MODE）：
+    // 连了东西 → 全能参考（永远不当首帧/尾帧）；没连 → 文生视频。
+    // ⚠️ 之前这里没分支处理它（lockedMode 被当成"锁了但既不是帧也不是 omni"）：
+    //    连了素材既进不了 useFrames 也进不了 useOmni → referenceAssets 恒为空，
+    //    服务端只看到"没连线" → 永远走文生；同时面板还退回「首帧未连接」那一行。
+    const autoTextOmni = lockedMode === 'TEXT_OR_OMNI';
     const lockedFrames = lockedMode === 'FIRST_FRAME' || lockedMode === 'FIRST_LAST_FRAME';
-    const useFrames = lockedMode
-      ? lockedFrames
-      : (supportsFirstFrame && frameUrls.length > 0 && frameUrls.length <= frameCapacity && frameUrls.length === allRefs.length);
-    const useOmni = lockedMode
-      ? lockedMode === 'OMNI_REFERENCE' && allRefs.length > 0
-      : (!useFrames && omni && allRefs.length > 0);
+    const useFrames = autoTextOmni
+      ? false
+      : (lockedMode
+        ? lockedFrames
+        : (supportsFirstFrame && frameUrls.length > 0 && frameUrls.length <= frameCapacity && frameUrls.length === allRefs.length));
+    const useOmni = autoTextOmni
+      ? allRefs.length > 0
+      : (lockedMode
+        ? lockedMode === 'OMNI_REFERENCE' && allRefs.length > 0
+        : (!useFrames && omni && allRefs.length > 0));
     // ⚠️ **面板显示哪一行，由框体的「模式」决定，不由"连没连东西"决定。**
     //    锁成全能参考、但学生还没连线时，`useOmni` 是 false（它要求 allRefs.length > 0）→
     //    面板会退回「画面 / 首帧未连接 / 尾帧未连接」那一行 —— 而这两种画面在这个模式下**根本不存在**
     //    （用户 2026-09-22 报的图5：「图5是全能参考的模式，为什么画面那还显示首帧尾帧」）。
     //    所以行的选择用 omniRow（跟着锁走），**发给上游的素材仍然用 useOmni**（那个必须看实际连线）。
-    const omniRow = lockedMode ? lockedMode === 'OMNI_REFERENCE' : useOmni;
+    const omniRow = autoTextOmni ? true : (lockedMode ? lockedMode === 'OMNI_REFERENCE' : useOmni);
     return {
       modes, supportsText, supportsFirstFrame, supportsLastFrame, omni, omniRow, frameUrls, allRefs, useFrames, useOmni, lockedMode,
       // 课包锁的「音频怎么用」（LIP_SYNC 对口型 / VOICE_REFERENCE 声音参考）：只影响面板读面
@@ -1490,7 +1501,7 @@ function CanvasSurface({ initialSnapshot, readOnly, onChange, onGenerateNode, be
     const target = (nodes || []).find((node) => node.id === connection.target);
     const mode = String(target?.data?.inputMode || '').toUpperCase();
     if (!mode) return true;
-    const limits = { FIRST_FRAME: { IMAGE: 1, VIDEO: 0, AUDIO: 0 }, FIRST_LAST_FRAME: { IMAGE: 2, VIDEO: 0, AUDIO: 0 }, OMNI_REFERENCE: { IMAGE: 9, VIDEO: 3, AUDIO: 3 }, IMAGE_REFERENCE: { IMAGE: 9, VIDEO: 0, AUDIO: 0 }, TEXT: { IMAGE: 0, VIDEO: 0, AUDIO: 0 } };
+    const limits = { FIRST_FRAME: { IMAGE: 1, VIDEO: 0, AUDIO: 0 }, FIRST_LAST_FRAME: { IMAGE: 2, VIDEO: 0, AUDIO: 0 }, OMNI_REFERENCE: { IMAGE: 9, VIDEO: 3, AUDIO: 3 }, TEXT_OR_OMNI: { IMAGE: 9, VIDEO: 3, AUDIO: 3 }, IMAGE_REFERENCE: { IMAGE: 9, VIDEO: 0, AUDIO: 0 }, TEXT: { IMAGE: 0, VIDEO: 0, AUDIO: 0 } };
     const limit = limits[mode];
     if (!limit) return true;
     const source = (nodes || []).find((node) => node.id === connection.source);

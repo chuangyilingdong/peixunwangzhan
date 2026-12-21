@@ -157,6 +157,13 @@ try {
   const refOnly = await handleAiGeneration(aiCtx({ projectId: 'proj1', boxId: 'box-ref', modality: 'VIDEO', prompt: '夜色江面缓缓推移', sourceAssetUrl: 'mock://asset1' }));
   check(refOnly?.queued === true, '只声明全能参考的模型给首帧也应能生成');
 
+  // 5.7b 全能参考的参考是**可选**的：锁成全能参考但没连图时按文生视频提交（2026-11-04 用户口径：
+  // 「哪怕没图可连，用全能参考也可以的，也可以文生」）——参考不是门票。
+  await aq("INSERT INTO course_lesson_materials(id,group_id,title,description,material_type,asset_url,snapshot,sort,created_at,updated_at) VALUES ('box-ref-text','mg1','只全能参考不给图','','GENERATION_BOX',NULL,?,8,?,?)", [JSON.stringify({ box: { modality: 'VIDEO', model: 'reference-only', inputMode: 'OMNI_REFERENCE', aspectRatio: '16:9', resolution: '480p', durationSeconds: 5, audio: false }, content: '' }), now, now]);
+  const refOnlyText = await handleAiGeneration(aiCtx({ projectId: 'proj1', boxId: 'box-ref-text', modality: 'VIDEO', prompt: '夜色江面缓缓推移' }));
+  check(refOnlyText?.queued === true, '锁成全能参考但没连图也应能按文生视频生成');
+  check(!(await arow("SELECT source_asset_url FROM generation_jobs WHERE id=?", [refOnlyText?.job?.id || '']))?.source_asset_url, '全能参考按文生提交时不应带首帧来源');
+
   // 5.8 全能参考：多张参考图能生成并落库；与首/尾帧不能混用
   await aq("INSERT INTO course_lesson_materials(id,group_id,title,description,material_type,asset_url,snapshot,sort,created_at,updated_at) VALUES ('box-omni-ref','mg1','全能参考','','GENERATION_BOX',NULL,?,5,?,?)", [JSON.stringify({ box: { modality: 'VIDEO', model: 'omni-video', aspectRatio: '16:9', resolution: '480p', durationSeconds: 5, audio: false }, content: '' }), now, now]);
   await expectError(() => handleAiGeneration(aiCtx({ projectId: 'proj1', boxId: 'box-omni-ref', modality: 'VIDEO', prompt: '夜色江面缓缓推移', sourceAssetUrl: 'mock://asset1', referenceAssets: [{ type: 'IMAGE', url: 'mock://asset2' }] })), 'GENERATION_MIXED_INPUT_MODES', 'frames + references');
@@ -311,6 +318,25 @@ try {
   check('锁成全能参考时，请求体里是 reference_image（不是 first_frame）—— 上游据此才走参考模式',
     lockedOmniBody.content?.some((item) => item.role === 'reference_image') && !lockedOmniBody.content?.some((item) => item.role === 'first_frame'),
     JSON.stringify(lockedOmniBody.content));
+  // ⑦ 「文生视频 / 全能参考（自动）」：没连线→TEXT；连了东西→OMNI_REFERENCE（首帧/尾帧永不参与）
+  const autoNoInput = await lockOptions({ locked: 'TEXT_OR_OMNI' });
+  check('自动模式没连线 → 走文生视频（inputModes=TEXT，不带任何参考/画面）',
+    JSON.stringify(autoNoInput.inputModes) === JSON.stringify(['TEXT'])
+    && autoNoInput.lockedInputMode === 'TEXT'
+    && !autoNoInput.firstFrameUrl && !autoNoInput.lastFrameUrl
+    && !(autoNoInput.referenceAssets || []).length,
+    JSON.stringify(autoNoInput));
+  const autoWithRef = await lockOptions({ locked: 'TEXT_OR_OMNI', referenceAssets: [{ type: 'IMAGE', url: 'https://example.test/a.jpg' }] });
+  check('自动模式连了东西 → 走全能参考（inputModes=OMNI_REFERENCE，素材进 referenceAssets）',
+    JSON.stringify(autoWithRef.inputModes) === JSON.stringify(['OMNI_REFERENCE'])
+    && autoWithRef.lockedInputMode === 'OMNI_REFERENCE'
+    && JSON.stringify(autoWithRef.referenceAssets) === JSON.stringify([{ type: 'IMAGE', url: 'https://example.test/a.jpg' }]),
+    JSON.stringify(autoWithRef));
+  const autoFramesAsRefs = await lockOptions({ locked: 'TEXT_OR_OMNI', firstFrameUrl: 'https://example.test/a.jpg', lastFrameUrl: 'https://example.test/b.jpg' });
+  check('自动模式从首帧/尾帧槽连过来的东西也一律当参考（永不当首帧/尾帧）',
+    !autoFramesAsRefs.firstFrameUrl && !autoFramesAsRefs.lastFrameUrl
+    && JSON.stringify(autoFramesAsRefs.referenceAssets) === JSON.stringify([{ type: 'IMAGE', url: 'https://example.test/a.jpg' }, { type: 'IMAGE', url: 'https://example.test/b.jpg' }]),
+    JSON.stringify(autoFramesAsRefs));
 
   if (failures.length) throw new Error(failures.join('; '));
   console.log('P11 video first-frame guard passed');

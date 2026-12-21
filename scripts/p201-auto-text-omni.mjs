@@ -34,6 +34,7 @@ const caps = read('apps/server/src/services/modelCapabilities.js');
 const lib = read('apps/server/src/lib.js');
 const gen = read('apps/server/src/routes/aiGeneration.js');
 const admin = read('apps/admin/src/components/CourseManagement.jsx');
+const canvas = read('packages/canvas/src/index.jsx');
 
 check('① 常量与标签齐备，且**不在**模型的 INPUT_MODES 里', () => {
   assert.match(caps, /export const AUTO_TEXT_OMNI_MODE = 'TEXT_OR_OMNI'/);
@@ -64,6 +65,21 @@ check('④ 后台下拉里有这个选项，且只在模型支持文生+全能�
   assert.match(admin, /list\.splice\(1, 0, \[AUTO_TEXT_OMNI_MODE/);
   // 音频那行也要在这个模式下显示（它能连音频当参考）
   assert.match(admin, /box\.inputMode === AUTO_TEXT_OMNI_MODE/);
+});
+
+check('⑤ 画布端也要认这个组合锁：连了→参考（不是首帧），没连→文生，且不能要求先连画面', () => {
+  assert.match(canvas, /const autoTextOmni = lockedMode === 'TEXT_OR_OMNI'/, '画布没有单独处理自动模式');
+  assert.match(canvas, /const useOmni = autoTextOmni\s*\n?\s*\? allRefs\.length > 0/, '连了东西没进全能参考 payload');
+  assert.match(canvas, /const omniRow = autoTextOmni \? true/, '面板还退回「首帧/尾帧」那一行');
+  assert.match(canvas, /const supportsText = modes\.includes\('TEXT'\) \|\| modes\.includes\('OMNI_REFERENCE'\)/,
+    '全能参考模型没连图会被挡成"需要先连接首帧"');
+  assert.match(canvas, /TEXT_OR_OMNI: \{ IMAGE: 9, VIDEO: 3, AUDIO: 3 \}/, '连线闸门没有给自动模式设上限');
+});
+
+check('⑥ 全能参考允许纯文字：参考不是门票（2026-11-04 用户口径）', () => {
+  assert.match(caps, /!modes\.includes\('TEXT'\) && !modes\.includes\('OMNI_REFERENCE'\)/,
+    'requiresFirstFrameFor 还把 OMNI_REFERENCE 当成必须给图');
+  assert.match(gen, /!list\.includes\('TEXT'\) && !acceptsOmni\)/, 'assertVideoFrames 还在拦"锁全能参考但没连图"');
 });
 
 assert.equal(failures, 0, `P201 有 ${failures} 条断言没过`);

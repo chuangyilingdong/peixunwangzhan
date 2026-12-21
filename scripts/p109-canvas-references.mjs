@@ -219,7 +219,8 @@ check('⑤ 显式模板带不了参考时当场拒绝（不再静默出一段无
 check('没锁生成方式时：能当帧就当帧（全是图片、1~2 张、模型支持帧 → 走首帧）',
   // 2026-09-21 晚：这条判定多了"课包锁定的生成方式"这一层（锁定赢过推断，见 p122 ⑦）——
   // 但**没锁**时的默认行为必须还是原来那套，别把默认情形改了。
-  /const useFrames = lockedMode/.test(canvas)
+  // 2026-11-04：前面多了自动模式（TEXT_OR_OMNI）分支，未锁的默认分支仍在同一处判定里。
+  /const useFrames = autoTextOmni/.test(canvas)
   && /supportsFirstFrame && frameUrls\.length > 0 && frameUrls\.length <= frameCapacity && frameUrls\.length === allRefs\.length/.test(canvas)
   && /sourceAssetUrl: useFrames \? \(frameUrls\[0\]/.test(canvas));
 check('没锁生成方式时：够不着帧的（多张图 / 视频 / 音频混合）才走全能参考',
@@ -236,7 +237,7 @@ check('尾帧判定用 FIRST_LAST_FRAME（原来写的 LAST_FRAME，尾帧永远
 check('面板那行与生成 payload 读**同一处**判定（不会生成一套、显示另一套）—— 锁定时面板按模式、payload 按连线',
   /omni=\{videoInputPlan\.omniRow\}/.test(canvas)
   && /referenceAssets=\{videoInputPlan\.allRefs\}/.test(canvas)
-  && /const omniRow = lockedMode \? lockedMode === 'OMNI_REFERENCE' : useOmni;/.test(canvas)
+  && /const omniRow = autoTextOmni \? true : \(lockedMode \? lockedMode === 'OMNI_REFERENCE' : useOmni\);/.test(canvas)
   && /referenceAssets: useOmni \? allRefs : \[\]/.test(canvas));
 
 /* ── ⑤ 按模型的内置模板：2.5 **低价扩展版**一个不支持的字都不能带（2026-09-21 用户报）─────────
